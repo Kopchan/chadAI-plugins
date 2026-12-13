@@ -230,6 +230,15 @@ export function setTerminalTitle(title: string): void {
   process.stdout.write(`\x1b]0;${title}\x07`)
 }
 
+/** Copy a file next to itself as `<name>.bak`; returns the backup path. */
+export async function backupFile(path: string): Promise<string | undefined> {
+  const text = await readOptionalFile(path)
+  if (text === undefined) return undefined
+  const backup = `${path}.bak`
+  await atomicWriteFile(backup, text)
+  return backup
+}
+
 /** Last non-empty line of a command output, capped for a summary. */
 export function lastLine(value: string, max = 240): string {
   const lines = value

@@ -13,6 +13,8 @@ chadai-setup [token] [options]
       --no-tui            Без интерактивного режима. Нужны --programs и -t.
       --legacy            Подключить устаревшие модели (chad AI Legacy).
       --no-legacy         Только актуальные модели.
+      --dry-run           Показать план изменений, ничего не записывать.
+      --uninstall         Удалить плагины и их конфигурацию.
       --base-url <url>    Base URL API. По умолчанию ${DEFAULT_BASE_URL}
   -h, --help              Показать эту справку
   -v, --version           Показать версию
@@ -82,10 +84,14 @@ export function parseArgs(
   env: NodeJS.ProcessEnv = process.env,
 ): CliOptions {
   let token: string | undefined
+  let tokenSource: CliOptions["tokenSource"]
+  let tokenExplicitEmpty = false
   let baseUrl = env.CHADAI_BASE_URL?.trim() || DEFAULT_BASE_URL
   let help = false
   let version = false
   let noTui = false
+  let dryRun = false
+  let uninstall = false
   let showLegacy: boolean | undefined
   const programs: string[] = []
 
@@ -104,8 +110,23 @@ export function parseArgs(
     }
 
     if (argument === "-t" || argument === "--token" || argument.startsWith("-t=") || argument.startsWith("--token=")) {
-      const { value, consumed } = optionValue(argv, index, argument, argument.startsWith("--token") ? "--token" : "-t")
+      const name = argument.startsWith("--token") ? "--token" : "-t"
+      if (argument === name || argument === `${name}=`) {
+        const next = argv[index + 1]
+        if (next && !next.startsWith("-")) {
+          token = next
+          tokenSource = "cli"
+          index += 1
+          continue
+        }
+        token = ""
+        tokenSource = "cli"
+        tokenExplicitEmpty = true
+        continue
+      }
+      const { value, consumed } = optionValue(argv, index, argument, name)
       token = value
+      tokenSource = "cli"
       index += consumed
       continue
     }
@@ -119,6 +140,16 @@ export function parseArgs(
 
     if (argument === "--no-tui") {
       noTui = true
+      continue
+    }
+
+    if (argument === "--dry-run") {
+      dryRun = true
+      continue
+    }
+
+    if (argument === "--uninstall") {
+      uninstall = true
       continue
     }
 
@@ -145,6 +176,7 @@ export function parseArgs(
 
     if (token === undefined) {
       token = argument
+      tokenSource = "cli"
       continue
     }
 
@@ -153,12 +185,24 @@ export function parseArgs(
 
   const environmentToken = env.CHADAI_API_KEY?.trim()
   const selectedPrograms = programs.length > 0 ? [...new Set(programs)] : undefined
+  const finalToken = tokenExplicitEmpty ? undefined : token?.trim() || environmentToken
+  const finalSource = tokenExplicitEmpty
+    ? undefined
+    : token?.trim()
+      ? "cli"
+      : environmentToken
+        ? "env"
+        : undefined
   return {
-    ...(token?.trim() ? { token: token.trim() } : environmentToken ? { token: environmentToken } : {}),
+    ...(finalToken ? { token: finalToken } : {}),
+    ...(finalToken && finalSource ? { tokenSource: finalSource } : {}),
+    ...(tokenExplicitEmpty ? { tokenExplicitEmpty: true } : {}),
     baseUrl: normalizeBaseURL(baseUrl),
     help,
     version,
     noTui,
+    dryRun,
+    uninstall,
     ...(selectedPrograms ? { programs: selectedPrograms } : {}),
     ...(showLegacy !== undefined ? { showLegacy } : {}),
   }

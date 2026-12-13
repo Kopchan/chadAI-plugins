@@ -5,6 +5,9 @@ import { parse } from "jsonc-parser"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   OPENCODE_PLUGIN_NAME,
+  findOpenCodeStaticCatalog,
+  readOpenCodeApiKey,
+  removeOpenCodeStaticCatalog,
   resolveOpenCodeConfigPath,
   updateOpenCodeConfigText,
   writeOpenCodeConfig,
@@ -226,5 +229,39 @@ describe("OpenCode JSONC update", () => {
       OPENCODE_PLUGIN_NAME,
       { showLegacy: true },
     ])
+  })
+
+  it("reads a saved API key and removes a static chadai provider", async () => {
+    const dir = await tempDir()
+    const openCodeDir = join(dir, ".config", "opencode")
+    const { mkdir, readFile } = await import("node:fs/promises")
+    await mkdir(openCodeDir, { recursive: true })
+    const configPath = join(openCodeDir, "opencode.json")
+    await writeFile(
+      configPath,
+      JSON.stringify(
+        {
+          plugins: [
+            { package: OPENCODE_PLUGIN_NAME, options: { apiKey: "chad-saved" } },
+          ],
+          providers: {
+            chadai: { name: "chad AI", models: { "gpt-6.3-astra": {} } },
+          },
+        },
+        null,
+        2,
+      ),
+    )
+
+    const env = { ...process.env, XDG_CONFIG_HOME: "" }
+    expect(await readOpenCodeApiKey(env, dir)).toBe("chad-saved")
+    expect(await findOpenCodeStaticCatalog(env, dir)).toHaveLength(1)
+
+    const messages = await removeOpenCodeStaticCatalog(env, dir)
+    expect(messages).toHaveLength(1)
+    const parsed = parse(await readFile(configPath, "utf8")) as {
+      providers?: Record<string, unknown>
+    }
+    expect(parsed.providers?.chadai).toBeUndefined()
   })
 })

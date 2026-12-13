@@ -13,9 +13,16 @@ import {
 import { KEY_PAGE_URL, modelsURL, verifyChadAIToken } from "chadai-plugin-core"
 import open from "open"
 import { parseArgs, USAGE } from "./args.js"
+import { readDshApiKey } from "./dsh.js"
+import { readOpenCodeApiKey } from "./opencode.js"
 import { askSecret, SECRET_CANCELLED } from "./prompt.js"
 import { createInstallers } from "./registry.js"
-import type { HarnessInstaller, InstallContext, InstallResult } from "./types.js"
+import type {
+  CliOptions,
+  HarnessInstaller,
+  InstallContext,
+  InstallResult,
+} from "./types.js"
 import { errorMessage, setTerminalTitle } from "./utils.js"
 
 const APP_NAME = "chadAI Setup"
@@ -176,31 +183,113 @@ async function askToken(baseUrl: string): Promise<string> {
   }
 }
 
+interface TokenCandidate {
+  token: string
+  source: string
+}
+
+/** Saved keys from the harness configs this tool can read. */
+async function collectSavedTokens(detections: Detection[]): Promise<TokenCandidate[]> {
+  const result: TokenCandidate[] = []
+  for (const { installer, detected } of detections) {
+    if (!detected) continue
+    try {
+      if (installer.id === "opencode") {
+        const token = await readOpenCodeApiKey()
+        if (token) result.push({ token, source: "OpenCode config" })
+      } else if (installer.id === "dsh") {
+        const token = await readDshApiKey()
+        if (token) result.push({ token, source: "DSH credentials" })
+      }
+    } catch {
+      // A broken config simply does not become a candidate.
+    }
+  }
+  return result
+}
+
 async function obtainToken(
-  initial: string | undefined,
+  options: CliOptions,
   baseUrl: string,
+  saved: TokenCandidate[],
 ): Promise<string> {
-  if (!initial) return askToken(baseUrl)
+  if (options.tokenExplicitEmpty) return askToken(baseUrl)
 
-  const check = await checkToken(initial, baseUrl)
-  if (check.kind === "valid") return initial
-  if (check.kind === "invalid") {
-    note(
-      `API ключ из аргумента/CHADAI_API_KEY отклонён (HTTP ${check.status}). Введите другой.`,
-      "Неверный API ключ",
-    )
-    return askToken(baseUrl)
+  const candidates: TokenCandidate[] = []
+  if (options.token && options.tokenSource === "cli") {
+    candidates.push({ token: options.token, source: "аргумент/--token" })
+  }
+  if (options.tokenSource !== "cli") candidates.push(...saved)
+  if (options.token && options.tokenSource === "env") {
+    candidates.push({ token: options.token, source: "CHADAI_API_KEY" })
   }
 
-  const proceed = await confirm({
-    message: `Не удалось проверить API ключ (${check.reason}). Продолжить?`,
-    initialValue: true,
+  const seen = new Set<string>()
+  const unique = candidates.filter((candidate) => {
+    const value = candidate.token.trim()
+    if (!value || seen.has(value)) return false
+    seen.add(value)
+    return true
   })
-  if (isCancel(proceed)) {
-    cancel("Настройка отменена.")
-    process.exit(0)
+
+  for (const candidate of unique) {
+    const check = await checkToken(candidate.token, baseUrl)
+    if (check.kind === "valid") {
+      if (candidate.source !== "аргумент/--token") {
+        note(`Использую API ключ из ${candidate.source}.`, "API ключ")
+      }
+      return candidate.token
+    }
+    if (check.kind === "invalid") continue
+
+    if (candidate.source === "аргумент/--token") {
+      const proceed = await confirm({
+        message: `Не удалось проверить API ключ (${check.reason}). Продолжить?`,
+        initialValue: true,
+      })
+      if (isCancel(proceed)) {
+        cancel("Настройка отменена.")
+        process.exit(0)
+      }
+      if (proceed) return candidate.token
+    }
   }
-  return proceed ? initial : askToken(baseUrl)
+
+  if (unique.length > 0) {
+    note("Сохранённый или переданный API ключ не подошёл. Введите новый.", "Неверный API ключ")
+  }
+  return askToken(baseUrl)
+}
+
+/** Static catalogs left by chadai-connect in the selected harnesses. */
+async function collectStaticArtifacts(
+  installers: HarnessInstaller[],
+): Promise<Array<{ installer: HarnessInstaller; description: string }>> {
+  const found: Array<{ installer: HarnessInstaller; description: string }> = []
+  for (const installer of installers) {
+    if (!installer.findStaticCatalog) continue
+    try {
+      for (const description of await installer.findStaticCatalog()) {
+        found.push({ installer, description })
+      }
+    } catch {
+      // Detection is best-effort; installation still works.
+    }
+  }
+  return found
+}
+
+async function removeStaticArtifacts(installers: HarnessInstaller[]): Promise<string[]> {
+  const messages: string[] = []
+  for (const installer of installers) {
+    if (!installer.removeStaticCatalog) continue
+    try {
+      messages.push(...(await installer.removeStaticCatalog()))
+    } catch (error) {
+      messages.push(`${installer.name}: не удалось удалить статический каталог: ${errorMessage(error)}`)
+    }
+  }
+  return messages
 }
 
 interface Detection {
@@ -356,6 +445,73 @@ async function runInstallers(
   return results
 }
 
+async function runUninstall(
+  installers: HarnessInstaller[],
+  dryRun: boolean,
+  interactive: boolean,
+): Promise<Array<{ installer: HarnessInstaller; result: InstallResult }>> {
+  const results: Array<{ installer: HarnessInstaller; result: InstallResult }> = []
+
+  for (const installer of installers) {
+    const action = installer.uninstall
+    const run = async (): Promise<InstallResult> => {
+      if (!action) {
+        return {
+          ok: false,
+          messages: [],
+          warnings: [`Удаление для ${installer.name} не поддерживается`],
+          configPaths: [],
+        }
+      }
+      return action({ dryRun })
+    }
+
+    if (interactive) {
+      const progress = spinner()
+      progress.start(`Удаляю ${installer.name}…`)
+      try {
+        const result = await run()
+        progress.stop(result.ok ? `${installer.name}: готово` : `${installer.name}: с предупреждениями`)
+        results.push({ installer, result })
+      } catch (error) {
+        progress.stop(`${installer.name}: ошибка`)
+        results.push({
+          installer,
+          result: { ok: false, messages: [], warnings: [errorMessage(error)], configPaths: [] },
+        })
+      }
+      continue
+    }
+
+    console.log(`Удаляю ${installer.name}…`)
+    try {
+      const result = await run()
+      console.log(`${installer.name}: ${result.ok ? "готово" : "с предупреждениями"}`)
+      results.push({ installer, result })
+    } catch (error) {
+      console.log(`${installer.name}: ошибка`)
+      results.push({
+        installer,
+        result: { ok: false, messages: [], warnings: [errorMessage(error)], configPaths: [] },
+      })
+    }
+  }
+
+  return results
+}
+
+function uninstallSummary(
+  results: Array<{ installer: HarnessInstaller; result: InstallResult }>,
+): string {
+  return results
+    .flatMap(({ installer, result }) => [
+      `${installer.name}: ${result.ok ? "удалено" : "с предупреждениями"}`,
+      ...result.messages.map((message) => `  • ${message}`),
+      ...result.warnings.map((warning) => `  ⚠ ${warning}`),
+    ])
+    .join("\n")
+}
+
 function requireToken(
   options: { token?: string },
   baseUrl: string,
@@ -400,6 +556,50 @@ export async function main(
   const requested = options.programs
     ? selectPrograms(options.programs, installers)
     : undefined
+
+  if (options.uninstall) {
+    const nonInteractive = options.noTui || requested !== undefined
+    if (options.noTui && !requested) {
+      throw new Error("Для --no-tui с --uninstall нужен --programs=opencode,dsh")
+    }
+    if (!nonInteractive && !process.stdin.isTTY) {
+      throw new Error(
+        "Нет TTY для интерактивного режима.\nИспользуйте: npx chadai-setup --uninstall --no-tui --programs=opencode,dsh",
+      )
+    }
+
+    setTerminalTitle(APP_NAME)
+    const detections = requested ? undefined : await detectAll(installers)
+    if (nonInteractive) console.log(APP_NAME)
+    else intro(`${APP_NAME} — удаление`)
+
+    const selected = requested ?? (await pickPrograms(detections ?? []))
+    if (selected.length === 0) {
+      if (nonInteractive) console.log("Ничего не выбрано.")
+      else {
+        note("Ничего не выбрано — конфигурация не изменялась.", "Пропуск")
+        outro("Готово.")
+      }
+      return
+    }
+
+    const results = await runUninstall(selected, options.dryRun, !nonInteractive)
+    if (nonInteractive) {
+      console.log("")
+      console.log(options.dryRun ? "План удаления (--dry-run)" : "Итог:")
+      console.log(uninstallSummary(results))
+      return
+    }
+
+    note(uninstallSummary(results), "Итог")
+    outro(
+      options.dryRun
+        ? "План удаления готов. Файлы не изменены."
+        : "Готово. Перезапустите приложения, если они были открыты.",
+    )
+    return
+  }
+
   const nonInteractive =
     options.noTui || (requested !== undefined && options.token !== undefined)
 
@@ -430,20 +630,34 @@ export async function main(
     const token = await requireToken(options, options.baseUrl)
     const results = await runInstallers(
       requested ?? [],
-      { token, baseUrl: options.baseUrl, showLegacy },
+      { token, baseUrl: options.baseUrl, showLegacy, dryRun: options.dryRun },
       false,
     )
+
+    const artifacts = await collectStaticArtifacts(requested ?? [])
+    if (artifacts.length > 0) {
+      console.log("")
+      console.log("Найден статический каталог chadai-connect:")
+      for (const artifact of artifacts) {
+        console.log(`  ⚠ ${artifact.installer.name}: ${artifact.description}`)
+      }
+      console.log("  Удалите его вручную или запустите без --no-tui.")
+    }
+
     console.log("")
-    console.log("Итог:")
+    console.log(options.dryRun ? "План изменений (--dry-run)" : "Итог:")
     console.log(summaryText(results))
-    console.log("")
-    console.log(groupsText(showLegacy))
+    if (!options.dryRun) {
+      console.log("")
+      console.log(groupsText(showLegacy))
+    }
     return
   }
 
   intro(APP_NAME)
-  const token = await obtainToken(options.token, options.baseUrl)
   const detections = await detectAll(installers)
+  const saved = await collectSavedTokens(detections)
+  const token = await obtainToken(options, options.baseUrl, saved)
 
   const selected = requested ?? (await pickPrograms(detections))
   if (selected.length === 0) {
@@ -452,17 +666,46 @@ export async function main(
     return
   }
 
+  const artifacts = await collectStaticArtifacts(selected)
+  let cleanupMessages: string[] = []
+  if (artifacts.length > 0) {
+    note(
+      artifacts
+        .map(({ installer, description }) => `• ${installer.name}: ${description}`)
+        .join("\n"),
+      "Найден статический каталог chadai-connect",
+    )
+    if (options.dryRun) {
+      note("При обычном запуске будет предложено его удаление.", "Очистка")
+    } else {
+      const remove = await confirm({
+        message: "Удалить статический каталог перед установкой плагина?",
+        initialValue: true,
+      })
+      if (isCancel(remove)) {
+        cancel("Настройка отменена.")
+        process.exit(0)
+      }
+      if (remove) cleanupMessages = await removeStaticArtifacts(selected)
+    }
+  }
+
   const legacy = options.showLegacy ?? (await askLegacy())
 
   const results = await runInstallers(
     selected,
-    { token, baseUrl: options.baseUrl, showLegacy: legacy },
+    { token, baseUrl: options.baseUrl, showLegacy: legacy, dryRun: options.dryRun },
     true,
   )
 
   note(summaryText(results), "Итог")
-  note(groupsText(legacy), "Доступные группы моделей")
-  outro("Готово. Перезапустите приложения, если они были открыты.")
+  if (cleanupMessages.length > 0) note(cleanupMessages.join("\n"), "Очистка")
+  if (!options.dryRun) note(groupsText(legacy), "Доступные группы моделей")
+  outro(
+    options.dryRun
+      ? "План готов. Файлы не изменены."
+      : "Готово. Перезапустите приложения, если они были открыты.",
+  )
 }
 
 const entry = process.argv[1]

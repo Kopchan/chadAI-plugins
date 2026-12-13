@@ -2,10 +2,11 @@ import { readdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { DEFAULT_BASE_URL } from "chadai-plugin-core"
-import { isMap, isSeq, parseDocument, type YAMLMap, type YAMLSeq } from "yaml"
+import { isMap, isSeq, parse, parseDocument, type YAMLMap, type YAMLSeq } from "yaml"
 import type { DetectResult, HarnessInstaller, InstallContext, InstallResult } from "./types.js"
 import {
   atomicWriteFile,
+  backupFile,
   commandExists,
   ensureDirectory,
   expandHome,
@@ -191,6 +192,119 @@ export async function writeDshCredentials(home: string, token: string): Promise<
   return credentialsPath
 }
 
+/** Every patch file that may carry a chad route. */
+async function dshPatchFiles(
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir(),
+): Promise<string[]> {
+  const files = [join(dshHome(env, home), DSH_PATCH_FILENAME)]
+  for (const profile of await listDshProfiles(env, home)) files.push(profile.patchPath)
+  return files
+}
+
+/** Read the chad AI API key stored in DSH credentials. */
+export async function readDshApiKey(
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir(),
+): Promise<string | undefined> {
+  const credentialsPath = join(dshHome(env, home), DSH_CREDENTIALS_FILENAME)
+  const text = await readOptionalFile(credentialsPath)
+  if (!text) return undefined
+
+  let refs: Record<string, unknown>
+  try {
+    const parsed = parse(text) as { refs?: Record<string, unknown> } | null
+    refs = parsed?.refs && typeof parsed.refs === "object" ? parsed.refs : {}
+  } catch {
+    return undefined
+  }
+
+  const candidates = new Set<string>([DSH_API_KEY_REF])
+  for (const file of await dshPatchFiles(env, home)) {
+    const patch = await readOptionalFile(file)
+    if (!patch) continue
+    for (const match of patch.matchAll(/apiKeyEnv:\s*['"]?([A-Za-z_][A-Za-z0-9_]*)/g)) {
+      if (match[1]) candidates.add(match[1])
+    }
+  }
+
+  for (const ref of candidates) {
+    const value = refs[ref]
+    if (typeof value === "string" && value.trim()) return value.trim()
+  }
+  return undefined
+}
+
+/** Find `llm-pi-ai` entries that still carry a static chad AI catalog. */
+export async function findDshStaticCatalog(
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir(),
+): Promise<string[]> {
+  const found: string[] = []
+  for (const file of await dshPatchFiles(env, home)) {
+    const text = await readOptionalFile(file)
+    if (!text) continue
+    try {
+      const document = parseDocument(text)
+      if (!isSeq(document.contents)) continue
+      for (const item of document.contents.items) {
+        if (!isMap(item) || String(item.get("id")) !== "llm-pi-ai") continue
+        const config = item.get("config")
+        const providers = isMap(config) ? config.get("providers") : undefined
+        if (!isMap(providers)) continue
+        const chadai = providers.get("chadai")
+        if (!isMap(chadai)) continue
+        const models = chadai.get("models")
+        const size = isSeq(models) ? models.items.length : isMap(models) ? models.items.length : 0
+        if (size > 0) found.push(`${file} (llm-pi-ai.providers.chadai)`)
+      }
+    } catch {
+      // A broken patch is reported by preflight elsewhere.
+    }
+  }
+  return found
+}
+
+/** Remove static chad AI providers left by chadai-connect, with backups. */
+export async function removeDshStaticCatalog(
+  env: NodeJS.ProcessEnv = process.env,
+  home = homedir(),
+): Promise<string[]> {
+  const messages: string[] = []
+  for (const file of await dshPatchFiles(env, home)) {
+    const text = await readOptionalFile(file)
+    if (!text) continue
+    let next = text
+    try {
+      const document = parseDocument(text, { keepSourceTokens: true })
+      if (!isSeq(document.contents)) continue
+      let changed = false
+      for (const item of document.contents.items) {
+        if (!isMap(item) || String(item.get("id")) !== "llm-pi-ai") continue
+        const config = item.get("config")
+        const providers = isMap(config) ? config.get("providers") : undefined
+        if (!isMap(providers)) continue
+        const chadai = providers.get("chadai")
+        if (!isMap(chadai)) continue
+        const models = chadai.get("models")
+        const size = isSeq(models) ? models.items.length : isMap(models) ? models.items.length : 0
+        if (size === 0) continue
+        providers.delete("chadai")
+        changed = true
+      }
+      if (!changed) continue
+      next = `${document.toString({ lineWidth: 0 }).trimEnd()}\n`
+    } catch {
+      continue
+    }
+    if (next === text) continue
+    await backupFile(file)
+    await atomicWriteFile(file, next)
+    messages.push(`Статический маршрут chadai удалён из ${file}`)
+  }
+  return messages
+}
+
 async function detectDsh(): Promise<DetectResult> {
   const profiles = await listDshProfiles()
   const hasBinary = await commandExists("dsh")
@@ -227,6 +341,40 @@ async function installDsh(context: InstallContext): Promise<InstallResult> {
   let profiles = await listDshProfiles()
   let target = primaryDshProfile(profiles)
   let installed = false
+
+  if (context.dryRun) {
+    if (!target) {
+      return {
+        ok: false,
+        messages,
+        warnings: ["Профиль DSH не найден; создайте его один раз через dsh --profile web"],
+        configPaths: [],
+      }
+    }
+    const existingPatch = (await readOptionalFile(target.patchPath)) ?? "[]\n"
+    const nextPatch = updateDshPatchText(existingPatch, {
+      baseUrl: context.baseUrl,
+      isDefaultBaseURL: context.baseUrl.replace(/\/+$/, "") === DEFAULT_BASE_URL,
+      showLegacy: context.showLegacy,
+    })
+    const credentialsPath = join(dshHome(), DSH_CREDENTIALS_FILENAME)
+    const existingCredentials = (await readOptionalFile(credentialsPath)) ?? ""
+    const nextCredentials = updateDshCredentialsText(existingCredentials, context.token)
+
+    messages.push(
+      `DSH профиль: ${target.name}`,
+      `API ключ: ${nextCredentials !== existingCredentials ? "будет сохранён" : "уже сохранён"} в ${credentialsPath} (${DSH_API_KEY_REF})`,
+      `Патч конфигурации: ${target.patchPath} (${nextPatch !== existingPatch ? "будет обновлён" : "без изменений"})`,
+      `Плагин: ${DSH_PLUGIN_NAME} будет установлен через dsh plugin --profile ${target.name} add ${DSH_PLUGIN_NAME}`,
+      "Режим --dry-run: файлы не изменены",
+    )
+    return {
+      ok: true,
+      messages,
+      warnings,
+      configPaths: [target.patchPath, credentialsPath],
+    }
+  }
 
   if (dshFound) {
     if (target) {
@@ -303,6 +451,80 @@ async function installDsh(context: InstallContext): Promise<InstallResult> {
   }
 }
 
+async function uninstallDsh(context: { dryRun?: boolean } = {}): Promise<InstallResult> {
+  const messages: string[] = []
+  const warnings: string[] = []
+  const profiles = await listDshProfiles()
+  const files = [join(dshHome(), DSH_PATCH_FILENAME), ...profiles.map((profile) => profile.patchPath)]
+
+  for (const file of [...new Set(files)]) {
+    const text = await readOptionalFile(file)
+    if (!text) continue
+    let next = text
+    try {
+      const document = parseDocument(text, { keepSourceTokens: true })
+      if (!isSeq(document.contents)) continue
+      const sequence = document.contents as YAMLSeq
+      let changed = false
+      for (let index = sequence.items.length - 1; index >= 0; index -= 1) {
+        const item = sequence.items[index]
+        if (!isMap(item)) continue
+        if (String(item.get("id")) === "chadai") {
+          sequence.items.splice(index, 1)
+          changed = true
+          continue
+        }
+        const config = item.get("config")
+        const providers = isMap(config) ? config.get("providers") : undefined
+        if (isMap(providers) && providers.has("chadai")) {
+          providers.delete("chadai")
+          changed = true
+        }
+      }
+      if (!changed) continue
+      next = `${document.toString({ lineWidth: 0 }).trimEnd()}\n`
+    } catch {
+      continue
+    }
+    if (next === text) continue
+    if (!context.dryRun) {
+      await backupFile(file)
+      await atomicWriteFile(file, next)
+    }
+    messages.push(`${context.dryRun ? "Будет удалён" : "Удалён"} блок chadai: ${file}`)
+  }
+
+  if (await commandExists("dsh")) {
+    for (const profile of profiles) {
+      if (context.dryRun) {
+        messages.push(`Плагин будет удалён: dsh plugin --profile ${profile.name} remove ${DSH_PLUGIN_NAME}`)
+        continue
+      }
+      const result = await runCommand("dsh", [
+        "plugin",
+        "--profile",
+        profile.name,
+        "remove",
+        DSH_PLUGIN_NAME,
+      ])
+      if (result.ok) messages.push(`Плагин удалён из профиля ${profile.name}`)
+      else warnings.push(`dsh plugin remove (${profile.name}): ${lastLine(result.stderr || result.stdout)}`)
+    }
+  } else {
+    warnings.push(`CLI dsh не найден. Удалите плагин вручную: dsh plugin --profile <name> remove ${DSH_PLUGIN_NAME}`)
+  }
+
+  messages.push(`API ключ в ${join(dshHome(), DSH_CREDENTIALS_FILENAME)} оставлен без изменений`)
+  if (context.dryRun) messages.push("Режим --dry-run: файлы не изменены")
+
+  return {
+    ok: warnings.length === 0,
+    messages,
+    warnings,
+    configPaths: files,
+  }
+}
+
 /** Registry entry for DeepSeek Harness. */
 export const dshInstaller: HarnessInstaller = {
   id: "dsh",
@@ -310,4 +532,7 @@ export const dshInstaller: HarnessInstaller = {
   description: "dsh-chadai",
   detect: detectDsh,
   install: installDsh,
+  findStaticCatalog: () => findDshStaticCatalog(),
+  removeStaticCatalog: () => removeDshStaticCatalog(),
+  uninstall: uninstallDsh,
 }

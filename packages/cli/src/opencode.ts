@@ -11,7 +11,9 @@ import {
 import type { DetectResult, HarnessInstaller, InstallContext, InstallResult } from "./types.js"
 import {
   atomicWriteFile,
+  backupFile,
   commandExists,
+  errorMessage,
   pathExists,
   readOptionalFile,
   resolveConfigHome,
@@ -286,6 +288,125 @@ export async function writeOpenCodeConfig(
   return { path: configPath, changed }
 }
 
+/**
+ * Read the chad AI API key already stored in the OpenCode config.
+ *
+ * Covers V1/V2 providers plus plugin options written by this tool.
+ */
+export async function readOpenCodeApiKey(
+  env: NodeJS.ProcessEnv = process.env,
+  home?: string,
+): Promise<string | undefined> {
+  const configPath = await resolveOpenCodeConfigPath(env, home)
+  const text = await readOptionalFile(configPath)
+  if (!text) return undefined
+
+  let parsed: JsonObject
+  try {
+    parsed = parseConfig(text)
+  } catch {
+    return undefined
+  }
+
+  const candidates: unknown[] = []
+  for (const containerKey of ["provider", "providers"]) {
+    const container = parsed[containerKey]
+    if (!isObject(container)) continue
+    const chadai = container.chadai
+    if (!isObject(chadai)) continue
+    for (const field of ["options", "settings"]) {
+      const bag = chadai[field]
+      if (isObject(bag)) candidates.push(bag.apiKey)
+    }
+  }
+
+  for (const listKey of ["plugin", "plugins"]) {
+    const list = parsed[listKey]
+    if (!Array.isArray(list)) continue
+    for (const entry of list) {
+      if (
+        Array.isArray(entry) &&
+        entry[0] === OPENCODE_PLUGIN_NAME &&
+        isObject(entry[1])
+      ) {
+        candidates.push(entry[1].apiKey)
+      } else if (
+        isObject(entry) &&
+        entry.package === OPENCODE_PLUGIN_NAME &&
+        isObject(entry.options)
+      ) {
+        candidates.push(entry.options.apiKey)
+      }
+    }
+  }
+
+  for (const value of candidates) {
+    if (typeof value === "string" && value.trim()) return value.trim()
+  }
+  return undefined
+}
+
+/** Describe static `chadai` providers left by chadai-connect, if any. */
+export async function findOpenCodeStaticCatalog(
+  env: NodeJS.ProcessEnv = process.env,
+  home?: string,
+): Promise<string[]> {
+  const configPath = await resolveOpenCodeConfigPath(env, home)
+  const text = await readOptionalFile(configPath)
+  if (!text) return []
+
+  let parsed: JsonObject
+  try {
+    parsed = parseConfig(text)
+  } catch {
+    return []
+  }
+
+  const found: string[] = []
+  for (const containerKey of ["provider", "providers"]) {
+    const container = parsed[containerKey]
+    if (!isObject(container)) continue
+    const chadai = container.chadai
+    if (!isObject(chadai) || !isObject(chadai.models)) continue
+    if (Object.keys(chadai.models).length > 0) {
+      found.push(`${configPath} (${containerKey}.chadai.models)`)
+    }
+  }
+  return found
+}
+
+/** Remove static `chadai` providers left by chadai-connect, with a backup. */
+export async function removeOpenCodeStaticCatalog(
+  env: NodeJS.ProcessEnv = process.env,
+  home?: string,
+): Promise<string[]> {
+  const configPath = await resolveOpenCodeConfigPath(env, home)
+  const text = await readOptionalFile(configPath)
+  if (!text) return []
+
+  let parsed: JsonObject
+  try {
+    parsed = parseConfig(text)
+  } catch {
+    return []
+  }
+
+  let next = text
+  for (const containerKey of ["provider", "providers"]) {
+    const container = parsed[containerKey]
+    if (!isObject(container)) continue
+    const chadai = container.chadai
+    if (!isObject(chadai) || !isObject(chadai.models)) continue
+    if (Object.keys(chadai.models).length === 0) continue
+    next = edit(next, [containerKey, "chadai"], undefined)
+  }
+
+  if (next === text) return []
+  await backupFile(configPath)
+  await atomicWriteFile(configPath, next)
+  return [`Статический провайдер chadai удалён из ${configPath}`]
+}
+
 async function detectOpenCode(): Promise<DetectResult> {
   const configPath = await resolveOpenCodeConfigPath()
   const configDir = openCodeConfigDir()
@@ -303,32 +424,94 @@ async function detectOpenCode(): Promise<DetectResult> {
 
 async function installOpenCode(context: InstallContext): Promise<InstallResult> {
   const mode = await detectOpenCodeMode()
-  const result = await writeOpenCodeConfig(
-    {
-      token: context.token,
-      baseUrl: context.baseUrl,
-      isDefaultBaseURL: context.baseUrl.replace(/\/+$/, "") === DEFAULT_BASE_URL,
-      showLegacy: context.showLegacy,
-    },
-    process.env,
-    undefined,
-    mode,
-  )
+  const configPath = await resolveOpenCodeConfigPath()
+  const options = {
+    token: context.token,
+    baseUrl: context.baseUrl,
+    isDefaultBaseURL: context.baseUrl.replace(/\/+$/, "") === DEFAULT_BASE_URL,
+    showLegacy: context.showLegacy,
+  }
+
+  let changed: boolean
+  if (context.dryRun) {
+    const existing = (await readOptionalFile(configPath)) ?? INITIAL_CONFIG
+    changed = updateOpenCodeConfigText(existing, options, mode) !== existing
+  } else {
+    const result = await writeOpenCodeConfig(options, process.env, undefined, mode)
+    changed = result.changed
+  }
+
   return {
     ok: true,
     messages: [
-      `OpenCode config: ${result.path} (${mode})`,
+      `OpenCode config: ${configPath} (${mode})`,
       `Плагин: ${OPENCODE_PLUGIN_NAME}`,
       mode === "v2"
-        ? `Плагин добавлен в plugins; API ключ передан в его options.apiKey, legacy: ${
+        ? `Плагин: будет добавлен в plugins; API ключ будет передан в options.apiKey, legacy: ${
             context.showLegacy ? "да" : "нет"
           }`
-        : `API ключ записан в provider.chadai.options.apiKey, legacy: ${
+        : `API ключ: будет записан в provider.chadai.options.apiKey, legacy: ${
             context.showLegacy ? "да" : "нет"
           }`,
+      `Изменения: ${changed ? "будут записаны" : "не требуются"}`,
+      ...(context.dryRun ? ["Режим --dry-run: файлы не изменены"] : []),
     ],
-    warnings: result.changed ? [] : ["Конфиг уже содержал актуальные значения"],
-    configPaths: [result.path],
+    warnings: [],
+    configPaths: [configPath],
+  }
+}
+
+async function uninstallOpenCode(context: { dryRun?: boolean } = {}): Promise<InstallResult> {
+  const configPath = await resolveOpenCodeConfigPath()
+  const text = await readOptionalFile(configPath)
+  if (!text) {
+    return {
+      ok: true,
+      messages: [`OpenCode config не найден: ${configPath}`],
+      warnings: [],
+      configPaths: [],
+    }
+  }
+
+  let parsed: JsonObject
+  try {
+    parsed = parseConfig(text)
+  } catch (error) {
+    return {
+      ok: false,
+      messages: [],
+      warnings: [errorMessage(error)],
+      configPaths: [configPath],
+    }
+  }
+
+  let next = text
+  for (const listKey of ["plugin", "plugins"]) {
+    const list = parsed[listKey]
+    if (!Array.isArray(list)) continue
+    const indexes = ourEntryIndexes(list)
+    for (const index of indexes.sort((a, b) => b - a)) {
+      next = edit(next, [listKey, index], undefined)
+    }
+  }
+  if (isObject(parsed.provider)) next = edit(next, ["provider", "chadai"], undefined)
+  if (isObject(parsed.providers)) next = edit(next, ["providers", "chadai"], undefined)
+
+  const changed = next !== text
+  if (changed && !context.dryRun) {
+    await backupFile(configPath)
+    await atomicWriteFile(configPath, next)
+  }
+
+  return {
+    ok: true,
+    messages: [
+      `OpenCode config: ${configPath}`,
+      `Плагин ${OPENCODE_PLUGIN_NAME} и провайдер chadai ${changed ? "будут удалены" : "не найдены"}`,
+      ...(context.dryRun ? ["Режим --dry-run: файл не изменён"] : []),
+    ],
+    warnings: [],
+    configPaths: [configPath],
   }
 }
 
@@ -339,4 +522,7 @@ export const openCodeInstaller: HarnessInstaller = {
   description: "opencode-chadai",
   detect: detectOpenCode,
   install: installOpenCode,
+  findStaticCatalog: () => findOpenCodeStaticCatalog(),
+  removeStaticCatalog: () => removeOpenCodeStaticCatalog(),
+  uninstall: uninstallOpenCode,
 }

@@ -8,8 +8,11 @@ import {
   DSH_CREDENTIALS_FILENAME,
   DSH_PATCH_FILENAME,
   dshHome,
+  findDshStaticCatalog,
   listDshProfiles,
   primaryDshProfile,
+  readDshApiKey,
+  removeDshStaticCatalog,
   updateDshCredentialsText,
   updateDshPatchText,
   writeDshCredentials,
@@ -169,5 +172,46 @@ refs:
     const path = await writeDshCredentials(dir, "chad-file-token")
     expect(path).toBe(join(dir, DSH_CREDENTIALS_FILENAME))
     expect((await readFile(path, "utf8")).trim().length).toBeGreaterThan(0)
+  })
+
+  it("reads a saved API key and removes a static chadai route", async () => {
+    const root = await tempDir()
+    const dshHomeDir = join(root, "dsh")
+    const profileDir = join(dshHomeDir, "profiles", "web")
+    await mkdir(profileDir, { recursive: true })
+    await writeFile(join(profileDir, "package.json"), "{}\n")
+    await writeFile(
+      join(profileDir, DSH_PATCH_FILENAME),
+      [
+        "- id: chadai",
+        "  config:",
+        "    apiKeyEnv: CHADAI_API_KEY",
+        "- id: llm-pi-ai",
+        '  name: "@deepseek-ai/dsh-llm-pi-ai"',
+        "  config:",
+        "    providers:",
+        "      chadai:",
+        "        models:",
+        "          - id: gpt-6.3-astra",
+        "",
+      ].join("\n"),
+    )
+    await writeFile(
+      join(dshHomeDir, DSH_CREDENTIALS_FILENAME),
+      "version: 1\nrefs:\n  CHADAI_API_KEY: chad-saved\n",
+    )
+
+    const env = { ...process.env, DSH_HOME: dshHomeDir }
+    expect(await readDshApiKey(env, root)).toBe("chad-saved")
+    expect(await findDshStaticCatalog(env, root)).toHaveLength(1)
+
+    const messages = await removeDshStaticCatalog(env, root)
+    expect(messages).toHaveLength(1)
+    const patch = parse(await readFile(join(profileDir, DSH_PATCH_FILENAME), "utf8")) as Array<{
+      id: string
+      config: { providers?: Record<string, unknown> }
+    }>
+    const route = patch.find((item) => item.id === "llm-pi-ai")
+    expect(route?.config.providers?.chadai).toBeUndefined()
   })
 })

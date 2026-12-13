@@ -4,6 +4,8 @@ export interface InstallContext {
   baseUrl: string
   /** Register the legacy model group next to the active one. */
   showLegacy: boolean
+  /** Compute and report changes without writing files. */
+  dryRun?: boolean
 }
 
 /** Outcome of one harness installation. */
@@ -32,17 +34,31 @@ export interface HarnessInstaller {
   description: string
   detect(): Promise<DetectResult>
   install(context: InstallContext): Promise<InstallResult>
+  /** Static config left by chadai-connect, if any. */
+  findStaticCatalog?(): Promise<string[]>
+  /** Remove that static config and report what changed. */
+  removeStaticCatalog?(): Promise<string[]>
+  /** Remove the plugin and the configuration this tool wrote. */
+  uninstall?(context: { dryRun?: boolean }): Promise<InstallResult>
 }
 
 /** Parsed command-line options. */
 export interface CliOptions {
   token?: string
+  /** Where the token came from: CLI flag or environment. */
+  tokenSource?: "cli" | "env"
+  /** Bare `-t`/`--token`: ignore saved keys and ask interactively. */
+  tokenExplicitEmpty?: boolean
   baseUrl: string
   help: boolean
   /** Print the package version and exit. */
   version: boolean
   /** Never ask questions; require token and programs up front. */
   noTui: boolean
+  /** Compute and report planned changes without writing. */
+  dryRun: boolean
+  /** Remove plugins and their configuration instead of installing. */
+  uninstall: boolean
   /** Harness ids selected with `--programs`. */
   programs?: string[]
   /** `--legacy` / `--no-legacy`; undefined means ask in the TUI. */

@@ -66,6 +66,14 @@ describe("CLI arguments", () => {
     expect(parseArgs([], { PATH: "" }).version).toBe(false)
   })
 
+  it("treats a bare token flag as an explicit request for input", () => {
+    for (const args of [["-t"], ["--token"], ["-t="], ["--token="]]) {
+      const options = parseArgs(args, { PATH: "", CHADAI_API_KEY: "chad-env" })
+      expect(options.token).toBeUndefined()
+      expect(options.tokenExplicitEmpty).toBe(true)
+    }
+  })
+
   it("rejects malformed URLs and unknown flags", () => {
     expect(() => parseArgs(["--base-url", "not a url"], { PATH: "" })).toThrow()
     expect(() => parseArgs(["--wat"], { PATH: "" })).toThrow()
