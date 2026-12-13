@@ -1,0 +1,9 @@
+# Add to the DeepSeek Harness profile configuration.
+- id: chadai
+  name: dsh-chadai
+  config:
+    apiKey: ${CHADAI_API_KEY}
+    baseURL: https://chadgpt.ru/api/v1
+    showLegacy: true
+    modelsTtlMs: 300000
+    modelsDevTtlMs: 86400000

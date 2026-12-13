@@ -1,0 +1,13 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugin": [
+    [
+      "opencode-chadai",
+      {
+        "showLegacy": true,
+        "includeNonChat": false
+      }
+    ]
+  ],
+  "model": "chadai/gpt-6.3-astra"
+}

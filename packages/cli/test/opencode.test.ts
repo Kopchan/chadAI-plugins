@@ -1,0 +1,160 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { parse } from "jsonc-parser"
+import { afterEach, describe, expect, it } from "vitest"
+import {
+  OPENCODE_PLUGIN_NAME,
+  resolveOpenCodeConfigPath,
+  updateOpenCodeConfigText,
+  writeOpenCodeConfig,
+} from "../src/opencode.js"
+
+const dirs: string[] = []
+
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "chadai-cli-opencode-"))
+  dirs.push(dir)
+  return dir
+}
+
+afterEach(async () => {
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+})
+
+const commented = `{
+  // top-level comment must survive
+  "$schema": "https://opencode.ai/config.json",
+  "plugin": [
+    // keep this existing plugin
+    "another-plugin"
+  ],
+  "provider": {
+    // provider comment
+    "chadai": {
+      "options": {
+        // do not lose this comment
+        "apiKey": "chad-old"
+      }
+    }
+  }
+}
+`
+
+describe("OpenCode JSONC update", () => {
+  it("adds the plugin and token while preserving comments", () => {
+    const output = updateOpenCodeConfigText(commented, {
+      token: "chad-new-token",
+      baseUrl: "https://custom.example/v1",
+      isDefaultBaseURL: false,
+    })
+
+    expect(output).toContain("// top-level comment must survive")
+    expect(output).toContain("// keep this existing plugin")
+    expect(output).toContain("// provider comment")
+    expect(output).toContain("// do not lose this comment")
+
+    const errors: unknown[] = []
+    const config = parse(output, errors, { allowTrailingComma: true }) as {
+      plugin: string[]
+      provider: { chadai: { options: { apiKey: string; baseURL?: string } } }
+    }
+    expect(errors).toHaveLength(0)
+    expect(config.plugin).toEqual(["another-plugin", OPENCODE_PLUGIN_NAME])
+    expect(config.provider.chadai.options.apiKey).toBe("chad-new-token")
+    expect(config.provider.chadai.options.baseURL).toBe("https://custom.example/v1")
+  })
+
+  it("is idempotent and does not duplicate the plugin", () => {
+    const once = updateOpenCodeConfigText(commented, {
+      token: "chad-new-token",
+      baseUrl: "https://chadgpt.ru/api/v1",
+      isDefaultBaseURL: true,
+    })
+    const twice = updateOpenCodeConfigText(once, {
+      token: "chad-new-token",
+      baseUrl: "https://chadgpt.ru/api/v1",
+      isDefaultBaseURL: true,
+    })
+    const config = parse(twice) as { plugin: string[]; provider: { chadai: { options: { apiKey: string; baseURL?: string } } } }
+    expect(config.plugin.filter((item) => item === OPENCODE_PLUGIN_NAME)).toHaveLength(1)
+    expect(config.provider.chadai.options.apiKey).toBe("chad-new-token")
+    expect(config.provider.chadai.options.baseURL).toBeUndefined()
+  })
+
+  it("writes a V2 plugins entry without touching existing providers", () => {
+    const input = `{
+      // v2 config comment
+      "plugins": ["another-plugin"],
+      "providers": {
+        "chadai3": { "name": "keep-me", "settings": { "baseURL": "https://x/v1" } }
+      }
+    }
+    `
+    const output = updateOpenCodeConfigText(
+      input,
+      { token: "chad-v2", baseUrl: "https://custom/v1", isDefaultBaseURL: false },
+      "v2",
+    )
+    expect(output).toContain("// v2 config comment")
+    const config = parse(output) as {
+      plugins: Array<string | { package: string; options?: { apiKey?: string; baseURL?: string } }>
+      providers: { chadai3: { name: string } }
+      provider?: unknown
+      plugin?: unknown
+    }
+    expect(config.provider).toBeUndefined()
+    expect(config.plugin).toBeUndefined()
+    expect(config.providers.chadai3.name).toBe("keep-me")
+    const ours = config.plugins.find(
+      (entry) => typeof entry === "object" && entry.package === OPENCODE_PLUGIN_NAME,
+    )
+    expect(ours).toEqual({
+      package: OPENCODE_PLUGIN_NAME,
+      options: { apiKey: "chad-v2", baseURL: "https://custom/v1" },
+    })
+    expect(config.plugins.filter((entry) => typeof entry === "object")).toHaveLength(1)
+  })
+
+  it("creates a valid config from an empty file", () => {
+    const output = updateOpenCodeConfigText("", {
+      token: "chad-token",
+      baseUrl: "https://chadgpt.ru/api/v1",
+      isDefaultBaseURL: true,
+    })
+    const config = parse(output) as {
+      $schema: string
+      plugin: string[]
+      provider: { chadai: { options: { apiKey: string } } }
+    }
+    expect(config.$schema).toBe("https://opencode.ai/config.json")
+    expect(config.plugin).toEqual([OPENCODE_PLUGIN_NAME])
+    expect(config.provider.chadai.options.apiKey).toBe("chad-token")
+  })
+
+  it("edits a real file in a temporary directory and reuses opencode.json", async () => {
+    const dir = await tempDir()
+    const openCodeDir = join(dir, ".config", "opencode")
+    const { mkdir } = await import("node:fs/promises")
+    await mkdir(openCodeDir, { recursive: true })
+    const jsonPath = join(openCodeDir, "opencode.json")
+    await writeFile(jsonPath, '{\n  // comment\n  "plugin": []\n}\n', "utf8")
+
+    const env = { ...process.env, XDG_CONFIG_HOME: "" }
+    const resolved = await resolveOpenCodeConfigPath(env, dir)
+    expect(resolved).toBe(jsonPath)
+
+    const result = await writeOpenCodeConfig(
+      { token: "chad-file", baseUrl: "https://chadgpt.ru/api/v1", isDefaultBaseURL: true },
+      env,
+      dir,
+    )
+    expect(result.path).toBe(jsonPath)
+    expect(result.changed).toBe(true)
+
+    const { readFile } = await import("node:fs/promises")
+    const written = await readFile(jsonPath, "utf8")
+    expect(written).toContain("// comment")
+    expect(parse(written).plugin).toContain(OPENCODE_PLUGIN_NAME)
+  })
+})

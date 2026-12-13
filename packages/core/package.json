@@ -1,0 +1,55 @@
+{
+  "name": "chadai-plugin-core",
+  "version": "0.1.0",
+  "description": "Shared chad AI catalog client: /v1/models, models.dev enrichment and harness-agnostic normalized models",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Kopchan/chadai-plugins.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://github.com/Kopchan/chadai-plugins#readme",
+  "bugs": {
+    "url": "https://github.com/Kopchan/chadai-plugins/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "typecheck": "tsc --noEmit"
+  },
+  "optionalDependencies": {
+    "@opencode-ai/models": "^0.0.163"
+  },
+  "devDependencies": {
+    "@opencode-ai/models": "^0.0.163",
+    "@types/node": "^24.0.0",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.0"
+  },
+  "keywords": [
+    "chadai",
+    "models.dev",
+    "openai-compatible",
+    "llm",
+    "catalog"
+  ]
+}

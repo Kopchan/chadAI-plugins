@@ -1,0 +1,56 @@
+{
+  "name": "chadai-setup",
+  "version": "0.1.0",
+  "description": "Interactive CLI/TUI setup for chad AI in OpenCode and DeepSeek Harness",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Kopchan/chadai-plugins.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/Kopchan/chadai-plugins#readme",
+  "bugs": {
+    "url": "https://github.com/Kopchan/chadai-plugins/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "bin": {
+    "chadai-setup": "./dist/index.js"
+  },
+  "main": "./dist/index.js",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup && node scripts/set-executable.mjs",
+    "dev": "tsup --watch",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@clack/prompts": "^1.9.0",
+    "chadai-plugin-core": "workspace:*",
+    "jsonc-parser": "^3.3.1",
+    "open": "^11.0.4",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.0"
+  },
+  "engines": {
+    "node": ">=20.11"
+  },
+  "keywords": [
+    "chadai",
+    "setup",
+    "cli",
+    "opencode",
+    "dsh",
+    "deepseek-harness"
+  ]
+}
