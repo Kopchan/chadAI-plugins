@@ -5,7 +5,7 @@ import type { CliOptions } from "./types.js"
 export const USAGE = `
 chadAI Setup — подключение плагинов chad AI к OpenCode и DeepSeek Harness.
 
-chadai-setup [token] [options]
+chadai-setup [options]
 
   -t, --token <token>     API ключ chad AI (chad-…). Если не указан,
                           берётся из CHADAI_API_KEY или запрашивается в TUI.
@@ -15,6 +15,7 @@ chadai-setup [token] [options]
       --no-legacy         Только актуальные модели.
       --dry-run           Показать план изменений, ничего не записывать.
       --uninstall         Удалить плагины и их конфигурацию.
+      --no-backup         Не создавать резервные копии.
       --base-url <url>    Base URL API. По умолчанию ${DEFAULT_BASE_URL}
   -h, --help              Показать эту справку
   -v, --version           Показать версию
@@ -74,7 +75,7 @@ function optionValue(
 }
 
 /**
- * Parse `chadai-setup [token] [--token <token>] [--programs a,b] [--no-tui]`.
+ * Parse `chadai-setup [--token <token>] [--programs a,b] [--no-tui]`.
  *
  * Environment precedence: explicit flag > `CHADAI_API_KEY`/`CHADAI_BASE_URL`
  * > built-in defaults. A positional token argument loses to `-t/--token`.
@@ -92,6 +93,7 @@ export function parseArgs(
   let noTui = false
   let dryRun = false
   let uninstall = false
+  let backup = true
   let showLegacy: boolean | undefined
   const programs: string[] = []
 
@@ -153,6 +155,11 @@ export function parseArgs(
       continue
     }
 
+    if (argument === "--no-backup") {
+      backup = false
+      continue
+    }
+
     if (argument === "--legacy") {
       showLegacy = true
       continue
@@ -172,12 +179,6 @@ export function parseArgs(
 
     if (argument.startsWith("-")) {
       throw new Error(`Неизвестная опция: ${argument}`)
-    }
-
-    if (token === undefined) {
-      token = argument
-      tokenSource = "cli"
-      continue
     }
 
     throw new Error(`Лишний аргумент: ${argument}`)
@@ -203,6 +204,7 @@ export function parseArgs(
     noTui,
     dryRun,
     uninstall,
+    backup,
     ...(selectedPrograms ? { programs: selectedPrograms } : {}),
     ...(showLegacy !== undefined ? { showLegacy } : {}),
   }

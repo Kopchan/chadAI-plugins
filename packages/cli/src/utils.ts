@@ -230,11 +230,30 @@ export function setTerminalTitle(title: string): void {
   process.stdout.write(`\x1b]0;${title}\x07`)
 }
 
-/** Copy a file next to itself as `<name>.bak`; returns the backup path. */
-export async function backupFile(path: string): Promise<string | undefined> {
+/**
+ * Honour `NO_COLOR` by stripping SGR color sequences from stdout while keeping
+ * cursor/clear sequences, which the interactive prompts still need.
+ */
+export function disableAnsiColors(): void {
+  if (!process.env.NO_COLOR) return
+  const write = process.stdout.write.bind(process.stdout)
+  process.stdout.write = ((chunk: unknown, ...args: unknown[]) => {
+    if (typeof chunk === "string") {
+      return write(chunk.replace(/\x1b\[[0-9;]*m/g, ""), ...(args as never[]))
+    }
+    return write(chunk as never, ...(args as never[]))
+  }) as typeof process.stdout.write
+}
+
+/** Copy a file next to itself as a named `.bak`; returns the backup path. */
+export async function backupFile(
+  path: string,
+  kind: "install" | "uninstall" = "install",
+): Promise<string | undefined> {
   const text = await readOptionalFile(path)
   if (text === undefined) return undefined
-  const backup = `${path}.bak`
+  const suffix = kind === "uninstall" ? "before-chadai-uninstall" : "before-chadai"
+  const backup = `${path}.${suffix}.bak`
   await atomicWriteFile(backup, text)
   return backup
 }

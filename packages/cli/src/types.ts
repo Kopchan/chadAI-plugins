@@ -6,6 +6,8 @@ export interface InstallContext {
   showLegacy: boolean
   /** Compute and report changes without writing files. */
   dryRun?: boolean
+  /** Create backups before replacing files. */
+  backup?: boolean
 }
 
 /** Outcome of one harness installation. */
@@ -37,9 +39,9 @@ export interface HarnessInstaller {
   /** Static config left by chadai-connect, if any. */
   findStaticCatalog?(): Promise<string[]>
   /** Remove that static config and report what changed. */
-  removeStaticCatalog?(): Promise<string[]>
+  removeStaticCatalog?(backup?: boolean): Promise<string[]>
   /** Remove the plugin and the configuration this tool wrote. */
-  uninstall?(context: { dryRun?: boolean }): Promise<InstallResult>
+  uninstall?(context: { dryRun?: boolean; backup?: boolean }): Promise<InstallResult>
 }
 
 /** Parsed command-line options. */
@@ -59,6 +61,8 @@ export interface CliOptions {
   dryRun: boolean
   /** Remove plugins and their configuration instead of installing. */
   uninstall: boolean
+  /** Create `.before-chadai.bak` backups (false for `--no-backup`). */
+  backup: boolean
   /** Harness ids selected with `--programs`. */
   programs?: string[]
   /** `--legacy` / `--no-legacy`; undefined means ask in the TUI. */

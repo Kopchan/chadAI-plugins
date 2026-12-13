@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest"
 import { parseArgs } from "../src/args.js"
 
 describe("CLI arguments", () => {
-  it("reads a positional token and a custom base URL", () => {
+  it("reads a token and a custom base URL", () => {
     const options = parseArgs(
-      ["chad-argument", "--base-url", "https://proxy.example/v1/"],
+      ["-t", "chad-argument", "--base-url", "https://proxy.example/v1/"],
       { PATH: process.env.PATH },
     )
     expect(options.token).toBe("chad-argument")

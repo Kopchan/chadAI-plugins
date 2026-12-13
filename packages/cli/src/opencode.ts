@@ -274,6 +274,7 @@ export async function writeOpenCodeConfig(
     baseUrl: string
     isDefaultBaseURL: boolean
     showLegacy?: boolean
+    backup?: boolean
   },
   env: NodeJS.ProcessEnv = process.env,
   home?: string,
@@ -284,7 +285,10 @@ export async function writeOpenCodeConfig(
   const text = existing ?? INITIAL_CONFIG
   const next = updateOpenCodeConfigText(text, options, mode)
   const changed = next !== text
-  if (changed) await atomicWriteFile(configPath, next)
+  if (changed) {
+    if (options.backup !== false) await backupFile(configPath, "install")
+    await atomicWriteFile(configPath, next)
+  }
   return { path: configPath, changed }
 }
 
@@ -379,6 +383,7 @@ export async function findOpenCodeStaticCatalog(
 export async function removeOpenCodeStaticCatalog(
   env: NodeJS.ProcessEnv = process.env,
   home?: string,
+  backup = true,
 ): Promise<string[]> {
   const configPath = await resolveOpenCodeConfigPath(env, home)
   const text = await readOptionalFile(configPath)
@@ -402,7 +407,7 @@ export async function removeOpenCodeStaticCatalog(
   }
 
   if (next === text) return []
-  await backupFile(configPath)
+  if (backup) await backupFile(configPath, "install")
   await atomicWriteFile(configPath, next)
   return [`Статический провайдер chadai удалён из ${configPath}`]
 }
@@ -430,6 +435,7 @@ async function installOpenCode(context: InstallContext): Promise<InstallResult> 
     baseUrl: context.baseUrl,
     isDefaultBaseURL: context.baseUrl.replace(/\/+$/, "") === DEFAULT_BASE_URL,
     showLegacy: context.showLegacy,
+    backup: context.backup,
   }
 
   let changed: boolean
@@ -461,7 +467,7 @@ async function installOpenCode(context: InstallContext): Promise<InstallResult> 
   }
 }
 
-async function uninstallOpenCode(context: { dryRun?: boolean } = {}): Promise<InstallResult> {
+async function uninstallOpenCode(context: { dryRun?: boolean; backup?: boolean } = {}): Promise<InstallResult> {
   const configPath = await resolveOpenCodeConfigPath()
   const text = await readOptionalFile(configPath)
   if (!text) {
@@ -499,7 +505,7 @@ async function uninstallOpenCode(context: { dryRun?: boolean } = {}): Promise<In
 
   const changed = next !== text
   if (changed && !context.dryRun) {
-    await backupFile(configPath)
+    if (context.backup !== false) await backupFile(configPath, "uninstall")
     await atomicWriteFile(configPath, next)
   }
 
@@ -523,6 +529,6 @@ export const openCodeInstaller: HarnessInstaller = {
   detect: detectOpenCode,
   install: installOpenCode,
   findStaticCatalog: () => findOpenCodeStaticCatalog(),
-  removeStaticCatalog: () => removeOpenCodeStaticCatalog(),
+  removeStaticCatalog: (backup?: boolean) => removeOpenCodeStaticCatalog(process.env, undefined, backup),
   uninstall: uninstallOpenCode,
 }

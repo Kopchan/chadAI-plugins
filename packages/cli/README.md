@@ -52,7 +52,7 @@ API ключ chad AI можно получить здесь: <https://chadgpt.ru
 
 1. `-t` / `--token` (явно переданный).
 2. Ключи, сохранённые в конфигах OpenCode и DSH (в TUI-режиме).
-3. `CHADAI_API_KEY` (у Connect также `CHAD_TOKEN`).
+3. `CHADAI_API_KEY`.
 4. Запрос в TUI; пустой `Enter` открывает страницу ключей.
 
 Найденный или введённый ключ проверяется запросами к `https://chadgpt.ru` и
@@ -66,25 +66,24 @@ API ключ chad AI можно получить здесь: <https://chadgpt.ru
 | Опция | Описание |
 | --- | --- |
 | `-t`, `--token <token>` | API ключ chad AI |
-| `[token]` | то же, позиционным аргументом (совместимость) |
 | `--programs <list>` | `opencode,dsh` — без интерактивного выбора |
 | `--no-tui` | без вопросов; нужны `--programs` и `-t` |
 | `--legacy` / `--no-legacy` | подключить или исключить legacy-модели |
 | `--base-url <url>` | Base URL API, по умолчанию `https://chadgpt.ru/api/v1` |
 | `--dry-run` | Показать план изменений, ничего не записывать |
 | `--uninstall` | Удалить плагины и их конфигурацию |
+| `--no-backup` | Не создавать резервные копии |
 | `-h`, `--help` | Справка |
 | `-v`, `--version` | Версия |
 
-Если переданы и `--programs`, и `-t|--token`, утилита работает без вопросов даже
-без `--no-tui`. С `--no-tui` недостающие параметры выводятся в подсказке:
+С `--no-tui` недостающие параметры выводятся в подсказке:
 
 ```text
 Для --no-tui не хватает: -t=<your-api-key>
 Пример: npx chadai-setup --no-tui --programs=dsh,opencode -t=<your-api-key>
 ```
 
-Переменные окружения:
+### Переменные окружения:
 
 | Переменная | Описание |
 | --- | --- |
@@ -92,6 +91,7 @@ API ключ chad AI можно получить здесь: <https://chadgpt.ru
 | `CHADAI_BASE_URL` | base URL, если не передан флагом |
 | `DSH_HOME` | альтернативный home DSH |
 | `XDG_CONFIG_HOME` | альтернативный конфиг-рут OpenCode |
+| `NO_COLOR` | отключить цвета, сохранив управление курсором |
 
 ## Что происходит
 
@@ -202,8 +202,9 @@ npx chadai-setup --uninstall --dry-run --programs=opencode,dsh
 
 Удаляет плагин и провайдер `chadai` в OpenCode, блок `chadai` и
 `providers.chadai` в DSH. API ключ в `$DSH_HOME/.credentials.yaml` остаётся.
-Перед изменением файлов создаются `.bak`-копии. Для `--no-tui` нужен
-`--programs`.
+Перед изменением файлов создаются копии `<файл>.before-chadai.bak` (установка)
+и `<файл>.before-chadai-uninstall.bak` (удаление), если не передан
+`--no-backup`. Для `--no-tui` нужен `--programs`.
 
 ## Расширение
 

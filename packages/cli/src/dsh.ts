@@ -139,12 +139,18 @@ export function updateDshPatchText(
 /** Write the profile patch file atomically. */
 export async function writeDshPatch(
   profileDir: string,
-  options: { baseUrl: string; isDefaultBaseURL: boolean; showLegacy: boolean },
+  options: {
+    baseUrl: string
+    isDefaultBaseURL: boolean
+    showLegacy: boolean
+    backup?: boolean
+  },
 ): Promise<string> {
   const patchPath = join(profileDir, DSH_PATCH_FILENAME)
   const existing = (await readOptionalFile(patchPath)) ?? "[]\n"
   const next = updateDshPatchText(existing, options)
   await ensureDirectory(profileDir)
+  if (options.backup !== false) await backupFile(patchPath, "install")
   await atomicWriteFile(patchPath, next)
   return patchPath
 }
@@ -184,10 +190,15 @@ export function updateDshCredentialsText(text: string, token: string): string {
 }
 
 /** Write the shared DSH credentials file atomically. */
-export async function writeDshCredentials(home: string, token: string): Promise<string> {
+export async function writeDshCredentials(
+  home: string,
+  token: string,
+  options: { backup?: boolean } = {},
+): Promise<string> {
   const credentialsPath = join(home, DSH_CREDENTIALS_FILENAME)
   const existing = (await readOptionalFile(credentialsPath)) ?? ""
   await ensureDirectory(home)
+  if (options.backup !== false) await backupFile(credentialsPath, "install")
   await atomicWriteFile(credentialsPath, updateDshCredentialsText(existing, token))
   return credentialsPath
 }
@@ -269,6 +280,7 @@ export async function findDshStaticCatalog(
 export async function removeDshStaticCatalog(
   env: NodeJS.ProcessEnv = process.env,
   home = homedir(),
+  backup = true,
 ): Promise<string[]> {
   const messages: string[] = []
   for (const file of await dshPatchFiles(env, home)) {
@@ -298,7 +310,7 @@ export async function removeDshStaticCatalog(
       continue
     }
     if (next === text) continue
-    await backupFile(file)
+    if (backup) await backupFile(file, "install")
     await atomicWriteFile(file, next)
     messages.push(`Статический маршрут chadai удалён из ${file}`)
   }
@@ -429,11 +441,14 @@ async function installDsh(context: InstallContext): Promise<InstallResult> {
     }
   }
 
-  const credentialsPath = await writeDshCredentials(dshHome(), context.token)
+  const credentialsPath = await writeDshCredentials(dshHome(), context.token, {
+    backup: context.backup,
+  })
   const patchPath = await writeDshPatch(target.dir, {
     baseUrl: context.baseUrl,
     isDefaultBaseURL: context.baseUrl.replace(/\/+$/, "") === DEFAULT_BASE_URL,
     showLegacy: context.showLegacy,
+    backup: context.backup,
   })
 
   messages.push(
@@ -451,7 +466,9 @@ async function installDsh(context: InstallContext): Promise<InstallResult> {
   }
 }
 
-async function uninstallDsh(context: { dryRun?: boolean } = {}): Promise<InstallResult> {
+async function uninstallDsh(
+  context: { dryRun?: boolean; backup?: boolean } = {},
+): Promise<InstallResult> {
   const messages: string[] = []
   const warnings: string[] = []
   const profiles = await listDshProfiles()
@@ -488,7 +505,7 @@ async function uninstallDsh(context: { dryRun?: boolean } = {}): Promise<Install
     }
     if (next === text) continue
     if (!context.dryRun) {
-      await backupFile(file)
+      if (context.backup !== false) await backupFile(file, "uninstall")
       await atomicWriteFile(file, next)
     }
     messages.push(`${context.dryRun ? "Будет удалён" : "Удалён"} блок chadai: ${file}`)
@@ -533,6 +550,6 @@ export const dshInstaller: HarnessInstaller = {
   detect: detectDsh,
   install: installDsh,
   findStaticCatalog: () => findDshStaticCatalog(),
-  removeStaticCatalog: () => removeDshStaticCatalog(),
+  removeStaticCatalog: (backup?: boolean) => removeDshStaticCatalog(process.env, undefined, backup),
   uninstall: uninstallDsh,
 }

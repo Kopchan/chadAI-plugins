@@ -23,7 +23,7 @@ import type {
   InstallContext,
   InstallResult,
 } from "./types.js"
-import { errorMessage, setTerminalTitle } from "./utils.js"
+import { errorMessage, disableAnsiColors, setTerminalTitle } from "./utils.js"
 
 const APP_NAME = "chadAI Setup"
 const NON_INTERACTIVE_EXAMPLE =
@@ -279,12 +279,15 @@ async function collectStaticArtifacts(
   return found
 }
 
-async function removeStaticArtifacts(installers: HarnessInstaller[]): Promise<string[]> {
+async function removeStaticArtifacts(
+  installers: HarnessInstaller[],
+  backup = true,
+): Promise<string[]> {
   const messages: string[] = []
   for (const installer of installers) {
     if (!installer.removeStaticCatalog) continue
     try {
-      messages.push(...(await installer.removeStaticCatalog()))
+      messages.push(...(await installer.removeStaticCatalog(backup)))
     } catch (error) {
       messages.push(`${installer.name}: не удалось удалить статический каталог: ${errorMessage(error)}`)
     }
@@ -449,6 +452,7 @@ async function runUninstall(
   installers: HarnessInstaller[],
   dryRun: boolean,
   interactive: boolean,
+  backup = true,
 ): Promise<Array<{ installer: HarnessInstaller; result: InstallResult }>> {
   const results: Array<{ installer: HarnessInstaller; result: InstallResult }> = []
 
@@ -463,7 +467,7 @@ async function runUninstall(
           configPaths: [],
         }
       }
-      return action({ dryRun })
+      return action({ dryRun, backup })
     }
 
     if (interactive) {
@@ -569,6 +573,7 @@ export async function main(
     }
 
     setTerminalTitle(APP_NAME)
+    disableAnsiColors()
     const detections = requested ? undefined : await detectAll(installers)
     if (nonInteractive) console.log(APP_NAME)
     else intro(`${APP_NAME} — удаление`)
@@ -583,7 +588,7 @@ export async function main(
       return
     }
 
-    const results = await runUninstall(selected, options.dryRun, !nonInteractive)
+    const results = await runUninstall(selected, options.dryRun, !nonInteractive, options.backup)
     if (nonInteractive) {
       console.log("")
       console.log(options.dryRun ? "План удаления (--dry-run)" : "Итог:")
@@ -621,6 +626,7 @@ export async function main(
   }
 
   setTerminalTitle(APP_NAME)
+  disableAnsiColors()
 
   const showLegacy = options.showLegacy ?? true
 
@@ -630,7 +636,7 @@ export async function main(
     const token = await requireToken(options, options.baseUrl)
     const results = await runInstallers(
       requested ?? [],
-      { token, baseUrl: options.baseUrl, showLegacy, dryRun: options.dryRun },
+      { token, baseUrl: options.baseUrl, showLegacy, dryRun: options.dryRun, backup: options.backup },
       false,
     )
 
@@ -686,7 +692,7 @@ export async function main(
         cancel("Настройка отменена.")
         process.exit(0)
       }
-      if (remove) cleanupMessages = await removeStaticArtifacts(selected)
+      if (remove) cleanupMessages = await removeStaticArtifacts(selected, options.backup)
     }
   }
 
@@ -694,7 +700,13 @@ export async function main(
 
   const results = await runInstallers(
     selected,
-    { token, baseUrl: options.baseUrl, showLegacy: legacy, dryRun: options.dryRun },
+    {
+      token,
+      baseUrl: options.baseUrl,
+      showLegacy: legacy,
+      dryRun: options.dryRun,
+      backup: options.backup,
+    },
     true,
   )
 
