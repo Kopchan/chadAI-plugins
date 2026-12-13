@@ -64,6 +64,14 @@ V2:
 
 Для обычного подключения достаточно записи в `opencode.jsonc`.
 
+OpenCode кэширует npm-плагины по спецификации (`opencode-chadai@latest`) и не
+обновляет их автоматически. После выхода новой версии выполните:
+
+```bash
+opencode plugin check
+opencode plugin update opencode-chadai
+```
+
 Ключ также читается из `CHADAI_API_KEY`, поэтому обычно его не нужно
 указывать в конфиге.
 

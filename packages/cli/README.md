@@ -165,6 +165,15 @@ API ключ chad AI можно получить здесь: <https://chadgpt.ru
 Подробности плагина:
 <https://github.com/Kopchan/chadAI-plugins/tree/main/packages/opencode#readme>
 
+OpenCode кэширует npm-плагины по спецификации (`opencode-chadai@latest`) и не
+переустанавливает их сам при выходе новой версии. Setup после записи конфига
+выполняет `opencode plugin update opencode-chadai`. Вручную:
+
+```bash
+opencode plugin check
+opencode plugin update opencode-chadai
+```
+
 ### DeepSeek Harness
 
 Профиль ищется в `$DSH_HOME/profiles` (по умолчанию `~/.dsh/profiles`).

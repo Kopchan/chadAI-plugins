@@ -15,6 +15,7 @@ import {
   commandExists,
   errorMessage,
   expandHome,
+  lastLine,
   pathExists,
   readOptionalFile,
   resolveConfigHome,
@@ -456,22 +457,38 @@ async function installOpenCode(context: InstallContext): Promise<InstallResult> 
     changed = result.changed
   }
 
+  const warnings: string[] = []
+  const messages: string[] = [
+    `OpenCode config: ${configPath} (${mode})`,
+    `Плагин: ${OPENCODE_PLUGIN_NAME}`,
+    mode === "v2"
+      ? `Плагин: будет добавлен в plugins; API ключ будет передан в options.apiKey, legacy: ${
+          context.showLegacy ? "да" : "нет"
+        }`
+      : `API ключ: будет записан в provider.chadai.options.apiKey, legacy: ${
+          context.showLegacy ? "да" : "нет"
+        }`,
+    `Изменения: ${changed ? "будут записаны" : "не требуются"}`,
+    ...(context.dryRun ? ["Режим --dry-run: файлы не изменены"] : []),
+  ]
+
+  // OpenCode caches npm plugins by spec ("opencode-chadai@latest") and does not
+  // reinstall automatically when a new version appears. Refresh the cache so a
+  // setup run actually picks up the version that was just published.
+  if (context.dryRun) {
+    messages.push(`Будет выполнено: opencode plugin update ${OPENCODE_PLUGIN_NAME}`)
+  } else if (await commandExists("opencode")) {
+    const update = await runCommand("opencode", ["plugin", "update", OPENCODE_PLUGIN_NAME], {
+      timeoutMs: 120_000,
+    })
+    if (update.ok) messages.push(`OpenCode plugin обновлён: ${OPENCODE_PLUGIN_NAME}@latest`)
+    else warnings.push(`opencode plugin update: ${lastLine(update.stderr || update.stdout)}`)
+  }
+
   return {
     ok: true,
-    messages: [
-      `OpenCode config: ${configPath} (${mode})`,
-      `Плагин: ${OPENCODE_PLUGIN_NAME}`,
-      mode === "v2"
-        ? `Плагин: будет добавлен в plugins; API ключ будет передан в options.apiKey, legacy: ${
-            context.showLegacy ? "да" : "нет"
-          }`
-        : `API ключ: будет записан в provider.chadai.options.apiKey, legacy: ${
-            context.showLegacy ? "да" : "нет"
-          }`,
-      `Изменения: ${changed ? "будут записаны" : "не требуются"}`,
-      ...(context.dryRun ? ["Режим --dry-run: файлы не изменены"] : []),
-    ],
-    warnings: [],
+    messages,
+    warnings,
     configPaths: [configPath],
   }
 }
