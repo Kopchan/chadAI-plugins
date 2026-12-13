@@ -2,11 +2,18 @@ import { DEFAULT_BASE_URL, KEY_PAGE_URL } from "chadai-plugin-core"
 import type { CliOptions } from "./types.js"
 
 /** Human-readable usage text. */
-export const USAGE = `
-chadAI Setup — подключение плагинов chad AI к OpenCode и DeepSeek Harness.
+export function buildUsage(version: string): string {
+  return `chadAI Setup ${version}
+Устанавливает плагины chad AI для OpenCode и DeepSeek Harness.
 
-chadai-setup [options]
+Использование:
+  npx chadai-setup [опции]
+  pnpx chadai-setup [опции]
+  yarn dlx chadai-setup [опции]
+  bunx chadai-setup [опции]
+  node packages/cli/dist/index.js [опции]
 
+Опции:
   -t, --token <token>     API ключ chad AI (chad-…). Если не указан,
                           берётся из CHADAI_API_KEY или запрашивается в TUI.
       --programs <list>   opencode,dsh — выбрать программы без вопросов.
@@ -20,14 +27,31 @@ chadai-setup [options]
   -h, --help              Показать эту справку
   -v, --version           Показать версию
 
-API ключ можно получить здесь: ${KEY_PAGE_URL}
-
 Примеры:
   npx chadai-setup
   npx chadai-setup -t=chad-…
-  npx chadai-setup --programs=opencode,dsh -t=chad-…
   npx chadai-setup --no-tui --programs=dsh,opencode --no-legacy -t=<your-api-key>
+  npx chadai-setup --uninstall --programs=opencode,dsh
+  pnpx chadai-setup -t=chad-…
+  yarn dlx chadai-setup -t=chad-…
+  bunx chadai-setup -t=chad-…
+  node packages/cli/dist/index.js -h
+
+API ключ:
+  Получить: ${KEY_PAGE_URL}
+  Нажмите «Создать ключ», введите любое имя (например, Harness) и сразу
+  скопируйте ключ. Посмотреть его снова не получится.
+
+Переменные окружения:
+  CHADAI_API_KEY         API ключ, если не передан через --token
+  CHADAI_BASE_URL        Base URL API (по умолчанию ${DEFAULT_BASE_URL})
+  DSH_HOME               Каталог DeepSeek Harness (по умолчанию ~/.dsh)
+  OPENCODE_CONFIG        Путь к opencode.json
+  OPENCODE_CONFIG_DIR    Каталог конфигурации OpenCode
+  XDG_CONFIG_HOME        Базовый XDG-каталог конфигурации
+  NO_COLOR               Отключить цвета
 `.trim()
+}
 
 function normalizeBaseURL(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, "")

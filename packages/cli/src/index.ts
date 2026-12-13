@@ -12,7 +12,7 @@ import {
 } from "@clack/prompts"
 import { KEY_PAGE_URL, modelsURL, verifyChadAIToken } from "chadai-plugin-core"
 import open from "open"
-import { parseArgs, USAGE } from "./args.js"
+import { buildUsage, parseArgs } from "./args.js"
 import { readDshApiKey } from "./dsh.js"
 import { readOpenCodeApiKey } from "./opencode.js"
 import { askSecret, SECRET_CANCELLED } from "./prompt.js"
@@ -547,7 +547,7 @@ export async function main(
 ): Promise<void> {
   const options = parseArgs(argv, env)
   if (options.help) {
-    console.log(USAGE)
+    console.log(buildUsage(packageVersion()))
     return
   }
 
