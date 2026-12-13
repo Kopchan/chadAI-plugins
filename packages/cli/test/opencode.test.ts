@@ -264,4 +264,27 @@ describe("OpenCode JSONC update", () => {
     }
     expect(parsed.providers?.chadai).toBeUndefined()
   })
+
+  it("honours OPENCODE_CONFIG and OPENCODE_CONFIG_DIR", async () => {
+    const dir = await tempDir()
+    const explicitFile = join(dir, "custom.jsonc")
+    expect(
+      await resolveOpenCodeConfigPath(
+        { ...process.env, OPENCODE_CONFIG: explicitFile, XDG_CONFIG_HOME: "" },
+        dir,
+      ),
+    ).toBe(explicitFile)
+
+    const explicitDir = join(dir, "explicit")
+    const { mkdir } = await import("node:fs/promises")
+    await mkdir(explicitDir, { recursive: true })
+    const json = join(explicitDir, "opencode.json")
+    await writeFile(json, "{}\n")
+    expect(
+      await resolveOpenCodeConfigPath(
+        { ...process.env, OPENCODE_CONFIG_DIR: explicitDir, XDG_CONFIG_HOME: "" },
+        dir,
+      ),
+    ).toBe(json)
+  })
 })

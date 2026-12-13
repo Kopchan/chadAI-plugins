@@ -1,4 +1,4 @@
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { DEFAULT_BASE_URL } from "chadai-plugin-core"
 import {
   applyEdits,
@@ -14,6 +14,7 @@ import {
   backupFile,
   commandExists,
   errorMessage,
+  expandHome,
   pathExists,
   readOptionalFile,
   resolveConfigHome,
@@ -55,23 +56,31 @@ export function openCodeConfigDir(
   env: NodeJS.ProcessEnv = process.env,
   home?: string,
 ): string {
+  const explicitFile = env.OPENCODE_CONFIG?.trim()
+  if (explicitFile) return dirname(expandHome(explicitFile))
+  const explicitDir = env.OPENCODE_CONFIG_DIR?.trim()
+  if (explicitDir) return expandHome(explicitDir)
   return resolveConfigHome(env, home)
 }
 
 /**
- * Prefer an existing `opencode.jsonc`, then an existing `opencode.json`, then
- * create `opencode.jsonc`. Both formats are JSONC-compatible.
+ * Prefer `OPENCODE_CONFIG`, then `OPENCODE_CONFIG_DIR`, then an existing
+ * `opencode.jsonc`/`opencode.json` under the XDG config root.
  */
 export async function resolveOpenCodeConfigPath(
   env: NodeJS.ProcessEnv = process.env,
   home?: string,
 ): Promise<string> {
-  const directory = openCodeConfigDir(env, home)
+  const explicitFile = env.OPENCODE_CONFIG?.trim()
+  if (explicitFile) return expandHome(explicitFile)
+
+  const explicitDir = env.OPENCODE_CONFIG_DIR?.trim()
+  const directory = explicitDir ? expandHome(explicitDir) : openCodeConfigDir(env, home)
   const jsonc = join(directory, "opencode.jsonc")
   const json = join(directory, "opencode.json")
   if (await pathExists(jsonc)) return jsonc
   if (await pathExists(json)) return json
-  return jsonc
+  return explicitDir ? json : jsonc
 }
 
 function parseConfig(text: string): JsonObject {
