@@ -86,14 +86,16 @@ jobs:
           console.log(`All packages match v${tag}`)
           NODE
 
+      # Build first: workspace packages import each other through their
+      # published entrypoints (dist/lib), which do not exist on a clean runner.
+      - name: Build
+        run: pnpm build
+
       - name: Typecheck
         run: pnpm typecheck
 
       - name: Test
         run: pnpm test
-
-      - name: Build
-        run: pnpm build
 
       - name: Verify standalone CLI bundle
         run: |
