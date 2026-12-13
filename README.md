@@ -180,7 +180,7 @@ V1 использует `@ai-sdk/openai-compatible`, V2 —
 }
 ```
 
-Подробности: [opencode-chadai](https://github.com/Kopchan/chadai-plugins/tree/main/packages/opencode#readme).
+Подробности: [opencode-chadai](https://github.com/Kopchan/chadAI-plugins/tree/main/packages/opencode#readme).
 
 ## Ручная настройка DeepSeek Harness (Cordis)
 
@@ -215,7 +215,7 @@ refs:
 Плагин резолвит `${CHADAI_API_KEY}` через `ctx.credentials` при каждом запросе,
 поэтому ключ можно менять без правки профиля и перезапуска.
 
-Подробности: [dsh-chadai](https://github.com/Kopchan/chadai-plugins/tree/main/packages/dsh#readme).
+Подробности: [dsh-chadai](https://github.com/Kopchan/chadAI-plugins/tree/main/packages/dsh#readme).
 
 ## Публикация через npm Trusted Publishers
 

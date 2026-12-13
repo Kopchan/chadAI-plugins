@@ -150,7 +150,7 @@ legacy-группой и effort-режимами.
 ```
 
 Подробности плагина:
-<https://github.com/Kopchan/chadai-plugins/tree/main/packages/opencode#readme>
+<https://github.com/Kopchan/chadAI-plugins/tree/main/packages/opencode#readme>
 
 ## DeepSeek Harness
 
@@ -191,7 +191,7 @@ dsh plugin --profile web add dsh-chadai
 ```
 
 Подробности плагина:
-<https://github.com/Kopchan/chadai-plugins/tree/main/packages/dsh#readme>
+<https://github.com/Kopchan/chadAI-plugins/tree/main/packages/dsh#readme>
 
 ## Расширение
 

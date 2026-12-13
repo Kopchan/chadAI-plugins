@@ -7,12 +7,12 @@
   "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Kopchan/chadai-plugins.git",
+    "url": "git+https://github.com/Kopchan/chadAI-plugins.git",
     "directory": "packages/opencode"
   },
-  "homepage": "https://github.com/Kopchan/chadai-plugins#readme",
+  "homepage": "https://github.com/Kopchan/chadAI-plugins/tree/main/packages/opencode#readme",
   "bugs": {
-    "url": "https://github.com/Kopchan/chadai-plugins/issues"
+    "url": "https://github.com/Kopchan/chadAI-plugins/issues"
   },
   "publishConfig": {
     "access": "public"

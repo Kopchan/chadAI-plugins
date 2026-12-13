@@ -6,12 +6,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Kopchan/chadai-plugins.git",
+    "url": "git+https://github.com/Kopchan/chadAI-plugins.git",
     "directory": "packages/cli"
   },
-  "homepage": "https://github.com/Kopchan/chadai-plugins#readme",
+  "homepage": "https://github.com/Kopchan/chadAI-plugins/tree/main/packages/cli#readme",
   "bugs": {
-    "url": "https://github.com/Kopchan/chadai-plugins/issues"
+    "url": "https://github.com/Kopchan/chadAI-plugins/issues"
   },
   "publishConfig": {
     "access": "public"
