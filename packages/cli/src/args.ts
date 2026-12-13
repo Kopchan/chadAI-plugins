@@ -8,23 +8,20 @@ export function buildUsage(version: string): string {
 
 Использование:
   npx chadai-setup [опции]
-  pnpx chadai-setup [опции]
-  yarn dlx chadai-setup [опции]
-  bunx chadai-setup [опции]
-  node packages/cli/dist/index.js [опции]
 
 Опции:
-  -t, --token <token>     API ключ chad AI (chad-…). Если не указан,
-                          берётся из CHADAI_API_KEY или запрашивается в TUI.
-      --programs <list>   opencode,dsh — выбрать программы без вопросов.
+  -t, --token <token>     API ключ chad AI. Если не задан, сначала пробуются API ключи
+                          из конфигов, затем будет запрошен новый. Пустое значение
+                          (--token=) отключает использование сохранённых API ключей.
+      --programs <list>   Harness через запятую: opencode,dsh (по умолчанию — выбор в TUI)
       --no-tui            Без интерактивного режима. Нужны --programs и -t.
       --legacy            Подключить устаревшие модели (chad AI Legacy).
       --no-legacy         Только актуальные модели.
-      --dry-run           Показать план изменений, ничего не записывать.
-      --uninstall         Удалить плагины и их конфигурацию.
-      --no-backup         Не создавать резервные копии.
-      --base-url <url>    Base URL API. По умолчанию ${DEFAULT_BASE_URL}
-  -h, --help              Показать эту справку
+      --dry-run           Показать план изменений, ничего не записывать
+      --uninstall         Удалить плагины и их конфигурацию
+      --no-backup         Не создавать резервные копии
+      --base-url <url>    Base URL API (по умолчанию ${DEFAULT_BASE_URL})
+  -h, --help              Показать справку
   -v, --version           Показать версию
 
 Примеры:
@@ -32,10 +29,6 @@ export function buildUsage(version: string): string {
   npx chadai-setup -t=chad-…
   npx chadai-setup --no-tui --programs=dsh,opencode --no-legacy -t=<your-api-key>
   npx chadai-setup --uninstall --programs=opencode,dsh
-  pnpx chadai-setup -t=chad-…
-  yarn dlx chadai-setup -t=chad-…
-  bunx chadai-setup -t=chad-…
-  node packages/cli/dist/index.js -h
 
 API ключ:
   Получить: ${KEY_PAGE_URL}
