@@ -1,6 +1,6 @@
 {
   "name": "chadai-plugin-core",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Shared chad AI catalog client: /v1/models, models.dev enrichment and harness-agnostic normalized models",
   "type": "module",
   "license": "MIT",
