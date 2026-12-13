@@ -12,7 +12,9 @@ import {
   normalizeModel,
   normalizeModels,
   splitCatalog,
+  toProviderModelSpec,
   verifyChadAIToken,
+  VERIFY_URL,
 } from "../src/index.js"
 import type { ModelsDevCatalog, RawModel } from "../src/index.js"
 
@@ -122,7 +124,7 @@ describe("models.dev enrichment", () => {
     expect(model.capabilities.reasoning).toBe(true)
     expect(model.capabilities.attachment).toBe(true)
     expect(model.modalities.input).toEqual(["text", "image", "pdf"])
-    expect(model.name).toBe("Claude Opus 4.5")
+    expect(model.name).toBe("Anthropic: Claude Opus 4.5")
     expect(model.sources.metadata).toBe("models.dev")
   })
 
@@ -141,6 +143,152 @@ describe("models.dev enrichment", () => {
     expect(model.modalities.input).toEqual(["text"])
     expect(model.capabilities.toolCall).toBe(true)
     expect(model.capabilities.reasoning).toBe(true)
+  })
+})
+
+describe("display names", () => {
+  it("disambiguates thinking and web-search variants that share a name", () => {
+    const models = normalizeModels([
+      { id: "grok-4.7", object: "model", name: "Grok 4.7" },
+      { id: "grok-4.7-thinking", object: "model", name: "Grok 4.7" },
+      { id: "grok-4.7-with-web-search", object: "model", name: "Grok 4.7" },
+      { id: "grok-4.7-thinking-with-web-search", object: "model", name: "Grok 4.7" },
+    ] as unknown as RawModel[])
+
+    const names = new Map(models.map((model) => [model.id, model.name]))
+    expect(names.get("grok-4.7")).toBe("Grok 4.7")
+    expect(names.get("grok-4.7-thinking")).toBe("Grok 4.7 (Thinking)")
+    expect(names.get("grok-4.7-with-web-search")).toBe("Grok 4.7 (Web Search)")
+    expect(names.get("grok-4.7-thinking-with-web-search")).toBe(
+      "Grok 4.7 (Thinking + Web Search)",
+    )
+    expect(new Set(models.map((model) => model.name)).size).toBe(models.length)
+  })
+
+  it("treats -latest as the canonical member of a variant group", () => {
+    const models = normalizeModels([
+      { id: "grok-4.1-fast-latest", object: "model", name: "Grok 4.1 Fast Latest" },
+      { id: "grok-4.1-fast-with-web-search", object: "model", name: "Grok 4.1 Fast With Web Search" },
+    ] as unknown as RawModel[])
+
+    const names = new Map(models.map((model) => [model.id, model.name]))
+    expect(names.get("grok-4.1-fast-latest")).toBe("Grok 4.1 Fast")
+    expect(names.get("grok-4.1-fast-with-web-search")).toBe("Grok 4.1 Fast (Web Search)")
+  })
+
+  it("adds the company and normalizes GPT names", () => {
+    const models = normalizeModels([
+      { id: "gpt-6-luna", object: "model", owned_by: "openai" },
+      { id: "gpt-5-thinking", object: "model", owned_by: "openai" },
+      { id: "claude-4.6-sonnet", object: "model", owned_by: "claude" },
+    ] as unknown as RawModel[])
+
+    const names = new Map(models.map((model) => [model.id, model.name]))
+    expect(names.get("gpt-6-luna")).toBe("OpenAI: GPT 6 Luna")
+    expect(names.get("gpt-5-thinking")).toBe("OpenAI: GPT 5 (Thinking)")
+    expect(names.get("claude-4.6-sonnet")).toBe("Anthropic: Claude 4.6 Sonnet")
+  })
+
+  it("keeps efforts off the plain sibling of a -thinking model", () => {
+    const models = normalizeModels([
+      { id: "gpt-5.2", object: "model", supported_parameters: ["reasoning"] },
+      { id: "gpt-5.2-thinking", object: "model", supported_parameters: ["reasoning"] },
+      { id: "grok-4.20-latest", object: "model", supported_parameters: ["reasoning"] },
+      { id: "grok-4.20-thinking", object: "model", supported_parameters: ["reasoning"] },
+    ] as unknown as RawModel[])
+
+    const reasoning = new Map(models.map((model) => [model.id, model.capabilities.reasoning]))
+    expect(reasoning.get("gpt-5.2")).toBe(false)
+    expect(reasoning.get("gpt-5.2-thinking")).toBe(true)
+    expect(reasoning.get("grok-4.20-latest")).toBe(false)
+    expect(reasoning.get("grok-4.20-thinking")).toBe(true)
+  })
+
+  it("does not offer none/off on a -thinking variant", () => {
+    const options = [
+      { type: "toggle" },
+      { type: "effort", values: ["low", "medium", "high"] },
+    ]
+
+    const thinking = normalizeModel({
+      id: "gpt-5.2-thinking",
+      object: "model",
+      owned_by: "openai",
+      supported_parameters: ["reasoning"],
+    })
+    thinking.metadata = { id: "gpt-5.2", reasoning_options: options }
+    const thinkingSpec = toProviderModelSpec(thinking)
+    expect(thinkingSpec.reasoning.supported).toBe(true)
+    expect(thinkingSpec.reasoning.toggle).toBe(false)
+    expect(thinkingSpec.reasoning.efforts).not.toContain("none")
+    expect(thinkingSpec.reasoning.efforts).toEqual(["low", "medium", "high"])
+
+    const plain = normalizeModel({
+      id: "gpt-5.2",
+      object: "model",
+      owned_by: "openai",
+      supported_parameters: ["reasoning"],
+    })
+    plain.metadata = { id: "gpt-5.2", reasoning_options: options }
+    expect(toProviderModelSpec(plain).reasoning.efforts).toContain("none")
+  })
+
+  it("normalizes GLM dashes like GPT and keeps variant suffixes", () => {
+    const models = normalizeModels([
+      { id: "glm-5.4", object: "model", name: "GLM-5.4", owned_by: "glm" },
+      { id: "glm-5.3-flash", object: "model", name: "GLM-5.3 Flash", owned_by: "glm" },
+      { id: "minimax-m4", object: "model", name: "MiniMax-M4", owned_by: "minimax" },
+      { id: "minimax-m3.1", object: "model", name: "MiniMax-M3.1 Flash", owned_by: "minimax" },
+      { id: "command-r-plus", object: "model", name: "Command-R-Plus", owned_by: "cohere" },
+      { id: "qwen3.8-max", object: "model", name: "Qwen3.8 Max", owned_by: "qwen" },
+    ] as unknown as RawModel[])
+
+    const names = new Map(models.map((model) => [model.id, model.name]))
+    expect(names.get("glm-5.4")).toBe("Zhipu: GLM 5.4")
+    expect(names.get("glm-5.3-flash")).toBe("Zhipu: GLM 5.3 Flash")
+    expect(names.get("minimax-m4")).toBe("MiniMax M4")
+    expect(names.get("minimax-m3.1")).toBe("MiniMax M3.1 Flash")
+    expect(names.get("command-r-plus")).toBe("Cohere: Command R Plus")
+    expect(names.get("qwen3.8-max")).toBe("Alibaba: Qwen 3.8 Max")
+  })
+
+  it("does not repeat a company already present in the name", () => {
+    const model = normalizeModel({
+      id: "claude-4.5-haiku",
+      name: "Anthropic: Claude 4.5 Haiku",
+      owned_by: "claude",
+    })
+    expect(model.name).toBe("Anthropic: Claude 4.5 Haiku")
+
+    const openai = normalizeModel({
+      id: "gpt-5",
+      name: "OpenAI GPT-5",
+      owned_by: "openai",
+    })
+    expect(openai.name).toBe("OpenAI GPT 5")
+  })
+
+  it("collapses a company repeated because the family starts with it", () => {
+    const deepseek = normalizeModel({
+      id: "deepseek-v4.1-flash",
+      name: "DeepSeek: DeepSeek V4.1 Flash",
+      owned_by: "deepseek",
+    })
+    expect(deepseek.name).toBe("DeepSeek V4.1 Flash")
+
+    const minimax = normalizeModel({
+      id: "minimax-m3.1",
+      name: "MiniMax: MiniMax M3.1",
+      owned_by: "minimax",
+    })
+    expect(minimax.name).toBe("MiniMax M3.1")
+
+    const anthropic = normalizeModel({
+      id: "claude-opus-4-5",
+      name: "Anthropic: Anthropic: Claude Opus 4.5",
+      owned_by: "claude",
+    })
+    expect(anthropic.name).toBe("Anthropic: Claude Opus 4.5")
   })
 })
 
@@ -261,7 +409,7 @@ describe("token verification", () => {
     })
     expect(result.ok).toBe(true)
     expect(result.status).toBe(200)
-    expect(result.url).toBe("https://chadgpt.ru")
+    expect(result.url).toBe(VERIFY_URL)
     expect(authorization).toBe("Bearer chad-verify")
   })
 

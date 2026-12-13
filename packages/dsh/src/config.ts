@@ -2,8 +2,14 @@ import z from "@deepseek-ai/schemastery"
 
 /** Plain options accepted by the DSH plugin after schema defaulting. */
 export interface ChadAIDshConfig {
-  /** API token. Defaults to `CHADAI_API_KEY`. */
+  /** API token. Defaults to the credential reference in `apiKeyEnv`. */
   apiKey?: string
+  /**
+   * Credential reference (environment-variable name) resolved through the
+   * harness credential service when `apiKey` is empty.
+   * Default: `CHADAI_API_KEY`.
+   */
+  apiKeyEnv?: string
   /** OpenAI-compatible base URL. Default: `https://chadgpt.ru/api/v1`. */
   baseURL?: string
   /** Register the `chad AI (Legacy)` route. Default: false. */
@@ -42,6 +48,7 @@ export interface ChadAIDshConfig {
  */
 export const Config = z.object({
   apiKey: z.string().default(""),
+  apiKeyEnv: z.string().default(""),
   baseURL: z.string().default(""),
   showLegacy: z.boolean().default(false),
   includeNonChat: z.boolean().default(false),

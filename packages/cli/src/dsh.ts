@@ -17,6 +17,9 @@ import {
 
 export const DSH_PLUGIN_NAME = "dsh-chadai"
 export const DSH_PATCH_FILENAME = "cordis.patch.yml"
+export const DSH_CREDENTIALS_FILENAME = ".credentials.yaml"
+/** Credential reference the plugin resolves at runtime (`config.apiKeyEnv`). */
+export const DSH_API_KEY_REF = "CHADAI_API_KEY"
 
 export interface DshProfile {
   name: string
@@ -84,10 +87,13 @@ export function primaryDshProfile(profiles: readonly DshProfile[]): DshProfile |
  * The plugin bundle inserts a row with id `chadai`; a profile patch targeting
  * that id replaces its whole config. YAML is edited as a Document so comments
  * and unrelated patches survive.
+ *
+ * The token is deliberately not written here: the plugin reads it through the
+ * harness credential reference `CHADAI_API_KEY`.
  */
 export function updateDshPatchText(
   text: string,
-  options: { token: string; baseUrl: string; isDefaultBaseURL: boolean },
+  options: { baseUrl: string; isDefaultBaseURL: boolean; showLegacy: boolean },
 ): string {
   const document = parseDocument(text.trim() ? text : "[]\n", { keepSourceTokens: true })
   if (document.errors.length > 0) {
@@ -119,10 +125,12 @@ export function updateDshPatchText(
     : (document.createNode({}) as YAMLMap)
   if (!isMap(existingConfig)) target.set("config", config)
 
-  config.set("apiKey", options.token)
-  if (!options.isDefaultBaseURL) config.set("baseURL", options.baseUrl)
-  // The setup summary promises both model groups, so enable the legacy route.
-  config.set("showLegacy", true)
+  // Migrate older installs that stored the key inline.
+  config.delete("apiKey")
+  config.set("apiKeyEnv", DSH_API_KEY_REF)
+  if (options.isDefaultBaseURL) config.delete("baseURL")
+  else config.set("baseURL", options.baseUrl)
+  config.set("showLegacy", options.showLegacy)
 
   return `${document.toString({ lineWidth: 0 }).trimEnd()}\n`
 }
@@ -130,7 +138,7 @@ export function updateDshPatchText(
 /** Write the profile patch file atomically. */
 export async function writeDshPatch(
   profileDir: string,
-  options: { token: string; baseUrl: string; isDefaultBaseURL: boolean },
+  options: { baseUrl: string; isDefaultBaseURL: boolean; showLegacy: boolean },
 ): Promise<string> {
   const patchPath = join(profileDir, DSH_PATCH_FILENAME)
   const existing = (await readOptionalFile(patchPath)) ?? "[]\n"
@@ -138,6 +146,49 @@ export async function writeDshPatch(
   await ensureDirectory(profileDir)
   await atomicWriteFile(patchPath, next)
   return patchPath
+}
+
+/**
+ * Store the token in `$DSH_HOME/.credentials.yaml` under `refs.CHADAI_API_KEY`.
+ *
+ * This is the same file the harness itself uses for credential references, so
+ * the profile patch only carries the reference name. Other refs, records and
+ * comments are preserved.
+ */
+export function updateDshCredentialsText(text: string, token: string): string {
+  const document = parseDocument(text.trim() ? text : "version: 1\n", {
+    keepSourceTokens: true,
+  })
+  if (document.errors.length > 0) {
+    throw new Error(
+      `Не удалось разобрать ${DSH_CREDENTIALS_FILENAME}: ${document.errors[0]?.message}`,
+    )
+  }
+
+  let root: unknown = document.contents
+  if (!isMap(root)) {
+    const created = document.createNode({ version: 1 }) as YAMLMap
+    document.contents = created as never
+    root = created
+  }
+  const map = root as YAMLMap
+
+  if (!map.has("version")) map.set("version", 1)
+  const existingRefs = map.get("refs")
+  const refs = isMap(existingRefs) ? existingRefs : (document.createNode({}) as YAMLMap)
+  if (!isMap(existingRefs)) map.set("refs", refs)
+  refs.set(DSH_API_KEY_REF, token)
+
+  return `${document.toString({ lineWidth: 0 }).trimEnd()}\n`
+}
+
+/** Write the shared DSH credentials file atomically. */
+export async function writeDshCredentials(home: string, token: string): Promise<string> {
+  const credentialsPath = join(home, DSH_CREDENTIALS_FILENAME)
+  const existing = (await readOptionalFile(credentialsPath)) ?? ""
+  await ensureDirectory(home)
+  await atomicWriteFile(credentialsPath, updateDshCredentialsText(existing, token))
+  return credentialsPath
 }
 
 async function detectDsh(): Promise<DetectResult> {
@@ -230,14 +281,16 @@ async function installDsh(context: InstallContext): Promise<InstallResult> {
     }
   }
 
+  const credentialsPath = await writeDshCredentials(dshHome(), context.token)
   const patchPath = await writeDshPatch(target.dir, {
-    token: context.token,
     baseUrl: context.baseUrl,
     isDefaultBaseURL: context.baseUrl.replace(/\/+$/, "") === DEFAULT_BASE_URL,
+    showLegacy: context.showLegacy,
   })
 
   messages.push(
     `DSH профиль: ${target.name}`,
+    `Токен сохранён в credentials: ${credentialsPath} (${DSH_API_KEY_REF})`,
     `Патч конфигурации: ${patchPath}`,
     `Плагин: ${installed ? `${DSH_PLUGIN_NAME} установлен` : `${DSH_PLUGIN_NAME} (требуется установка)`}`,
   )
@@ -246,7 +299,7 @@ async function installDsh(context: InstallContext): Promise<InstallResult> {
     ok: installed || !dshFound,
     messages,
     warnings,
-    configPaths: [patchPath],
+    configPaths: [patchPath, credentialsPath],
   }
 }
 

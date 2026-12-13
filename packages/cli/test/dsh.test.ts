@@ -4,11 +4,15 @@ import { join } from "node:path"
 import { parse } from "yaml"
 import { afterEach, describe, expect, it } from "vitest"
 import {
+  DSH_API_KEY_REF,
+  DSH_CREDENTIALS_FILENAME,
   DSH_PATCH_FILENAME,
   dshHome,
   listDshProfiles,
   primaryDshProfile,
+  updateDshCredentialsText,
   updateDshPatchText,
+  writeDshCredentials,
   writeDshPatch,
 } from "../src/dsh.js"
 
@@ -28,6 +32,7 @@ const commented = `# profile patch
 - id: chadai
   config:
     # keep this comment
+    apiKey: chad-inline-old
     showLegacy: false
 - id: other
   config:
@@ -35,45 +40,59 @@ const commented = `# profile patch
 `
 
 describe("DSH profile patch", () => {
-  it("adds credentials and enables legacy while preserving comments", () => {
+  it("stores a credential reference instead of the token and keeps comments", () => {
     const output = updateDshPatchText(commented, {
-      token: "chad-dsh-token",
       baseUrl: "https://custom.example/v1",
       isDefaultBaseURL: false,
+      showLegacy: true,
     })
 
     expect(output).toContain("# profile patch")
     expect(output).toContain("# keep this comment")
+    expect(output).not.toContain("chad-inline-old")
 
     const patches = parse(output) as Array<{
       id: string
-      config: { apiKey?: string; baseURL?: string; showLegacy?: boolean; untouched?: boolean }
+      config: {
+        apiKey?: string
+        apiKeyEnv?: string
+        baseURL?: string
+        showLegacy?: boolean
+        untouched?: boolean
+      }
     }>
     const chadai = patches.find((patch) => patch.id === "chadai")
-    expect(chadai?.config.apiKey).toBe("chad-dsh-token")
+    expect(chadai?.config.apiKey).toBeUndefined()
+    expect(chadai?.config.apiKeyEnv).toBe(DSH_API_KEY_REF)
     expect(chadai?.config.baseURL).toBe("https://custom.example/v1")
     expect(chadai?.config.showLegacy).toBe(true)
     expect(patches.find((patch) => patch.id === "other")?.config.untouched).toBe(true)
   })
 
-  it("is idempotent and creates the patch row when missing", () => {
-    const once = updateDshPatchText("- id: other\n  config:\n    untouched: true\n", {
-      token: "chad-token",
-      baseUrl: "https://chadgpt.ru/api/v1",
-      isDefaultBaseURL: true,
-    })
+  it("is idempotent, creates the row and drops a stale base URL", () => {
+    const once = updateDshPatchText(
+      "- id: other\n  config:\n    untouched: true\n",
+      {
+        baseUrl: "https://chadgpt.ru/api/v1",
+        isDefaultBaseURL: true,
+        showLegacy: false,
+      },
+    )
     const twice = updateDshPatchText(once, {
-      token: "chad-token",
       baseUrl: "https://chadgpt.ru/api/v1",
       isDefaultBaseURL: true,
+      showLegacy: false,
     })
     const patches = parse(twice) as Array<{
       id: string
-      config: { apiKey?: string; baseURL?: string; showLegacy?: boolean }
+      config: { apiKey?: string; apiKeyEnv?: string; baseURL?: string; showLegacy?: boolean }
     }>
     expect(patches.filter((patch) => patch.id === "chadai")).toHaveLength(1)
-    expect(patches.find((patch) => patch.id === "chadai")?.config.apiKey).toBe("chad-token")
-    expect(patches.find((patch) => patch.id === "chadai")?.config.baseURL).toBeUndefined()
+    const chadai = patches.find((patch) => patch.id === "chadai")
+    expect(chadai?.config.apiKey).toBeUndefined()
+    expect(chadai?.config.apiKeyEnv).toBe(DSH_API_KEY_REF)
+    expect(chadai?.config.baseURL).toBeUndefined()
+    expect(chadai?.config.showLegacy).toBe(false)
   })
 
   it("writes the profile patch inside a temporary DSH home", async () => {
@@ -81,15 +100,15 @@ describe("DSH profile patch", () => {
     const profileDir = join(dir, "profiles", "web")
     await mkdir(profileDir, { recursive: true })
     const patchPath = await writeDshPatch(profileDir, {
-      token: "chad-file-token",
       baseUrl: "https://chadgpt.ru/api/v1",
       isDefaultBaseURL: true,
+      showLegacy: true,
     })
     expect(patchPath).toBe(join(profileDir, DSH_PATCH_FILENAME))
     const text = await readFile(patchPath, "utf8")
-    const patches = parse(text) as Array<{ id: string; config: { apiKey: string } }>
+    const patches = parse(text) as Array<{ id: string; config: { apiKeyEnv: string } }>
     expect(patches[0]?.id).toBe("chadai")
-    expect(patches[0]?.config.apiKey).toBe("chad-file-token")
+    expect(patches[0]?.config.apiKeyEnv).toBe(DSH_API_KEY_REF)
   })
 
   it("detects profiles under DSH_HOME and prefers web", async () => {
@@ -105,5 +124,50 @@ describe("DSH profile patch", () => {
     expect(profiles.map((profile) => profile.name)).toEqual(["tui", "web"])
     expect(primaryDshProfile(profiles)?.name).toBe("web")
     expect(dshHome({ ...process.env, DSH_HOME: dsh }, home)).toBe(dsh)
+  })
+})
+
+describe("DSH credentials file", () => {
+  const existing = `# shared secrets
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      token: keep-me
+refs:
+  OTHER_KEY: other-value
+`
+
+  it("adds the chad AI reference and preserves other refs, records and comments", () => {
+    const output = updateDshCredentialsText(existing, "chad-new-token")
+    expect(output).toContain("# shared secrets")
+
+    const credentials = parse(output) as {
+      version: number
+      records: Record<string, unknown>
+      refs: Record<string, string>
+    }
+    expect(credentials.version).toBe(1)
+    expect(credentials.records).toHaveProperty("deepseek-account-platform/default")
+    expect(credentials.refs.OTHER_KEY).toBe("other-value")
+    expect(credentials.refs[DSH_API_KEY_REF]).toBe("chad-new-token")
+  })
+
+  it("replaces an old value and creates the file content from scratch", async () => {
+    const updated = updateDshCredentialsText(existing, "chad-second")
+    expect(parse(updated).refs[DSH_API_KEY_REF]).toBe("chad-second")
+
+    const created = parse(updateDshCredentialsText("", "chad-first")) as {
+      version: number
+      refs: Record<string, string>
+    }
+    expect(created.version).toBe(1)
+    expect(created.refs[DSH_API_KEY_REF]).toBe("chad-first")
+
+    const dir = await tempDir()
+    const path = await writeDshCredentials(dir, "chad-file-token")
+    expect(path).toBe(join(dir, DSH_CREDENTIALS_FILENAME))
+    expect((await readFile(path, "utf8")).trim().length).toBeGreaterThan(0)
   })
 })

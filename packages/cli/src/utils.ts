@@ -34,17 +34,19 @@ async function isExecutable(path: string): Promise<boolean> {
 }
 
 /**
- * Cross-platform `which`: scan PATH, honouring PATHEXT on Windows.
+ * Resolve a command to an absolute executable path, honouring PATH and
+ * PATHEXT on Windows. Returns `undefined` when the command is not launchable.
  *
- * This deliberately avoids a shell so a user's aliases cannot make detection
- * report a binary that the spawn-based installer cannot actually launch.
+ * Resolving up front lets `runCommand` spawn without a shell, which keeps
+ * arguments escaped and avoids Node's DEP0190 warning.
  */
-export async function commandExists(
+export async function resolveCommand(
   command: string,
   env: NodeJS.ProcessEnv = process.env,
-): Promise<boolean> {
+): Promise<string | undefined> {
   if (command.includes("/") || command.includes("\\")) {
-    return isExecutable(resolve(expandHome(command)))
+    const absolute = resolve(expandHome(command))
+    return (await isExecutable(absolute)) ? absolute : undefined
   }
 
   const pathValue = env.PATH ?? env.Path ?? ""
@@ -58,17 +60,33 @@ export async function commandExists(
       : [""]
 
   for (const directory of directories) {
+    if (process.platform === "win32" && extname(command)) {
+      const candidate = join(directory, command)
+      if (await isExecutable(candidate)) return candidate
+      continue
+    }
     for (const extension of extensions) {
       const candidate = join(
         directory,
-        process.platform === "win32" && !extname(command)
-          ? `${command}${extension}`
-          : command,
+        process.platform === "win32" ? `${command}${extension}` : command,
       )
-      if (await isExecutable(candidate)) return true
+      if (await isExecutable(candidate)) return candidate
     }
   }
-  return false
+  return undefined
+}
+
+/**
+ * Cross-platform `which`: scan PATH, honouring PATHEXT on Windows.
+ *
+ * This deliberately avoids a shell so a user's aliases cannot make detection
+ * report a binary that the spawn-based installer cannot actually launch.
+ */
+export async function commandExists(
+  command: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<boolean> {
+  return (await resolveCommand(command, env)) !== undefined
 }
 
 /** Read a UTF-8 file, returning `undefined` instead of throwing on absence. */
@@ -132,23 +150,51 @@ export interface RunCommandResult {
   timedOut: boolean
 }
 
+/** Quote one argument for `cmd.exe /c` (batch-file launches only). */
+function quoteForCmd(value: string): string {
+  if (value === "") return '""'
+  if (!/[\s"^&|<>()%!]/.test(value)) return value
+  return `"${value.replace(/"/g, '""')}"`
+}
+
 /** Run a command, capture its output, and never reject for a non-zero exit. */
 export async function runCommand(
   command: string,
   args: string[],
   options: { cwd?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {},
 ): Promise<RunCommandResult> {
+  const env = options.env ?? process.env
+  const resolved = await resolveCommand(command, env)
+  if (!resolved) {
+    return {
+      ok: false,
+      code: null,
+      stdout: "",
+      stderr: `команда не найдена: ${command}`,
+      timedOut: false,
+    }
+  }
+
+  // Batch files cannot be spawned directly on Windows: run them through
+  // cmd.exe. `windowsVerbatimArguments` keeps Node from re-quoting the already
+  // quoted command line (and avoids DEP0190, which only concerns `shell`).
+  const isBatch = process.platform === "win32" && /\.(cmd|bat)$/i.test(resolved)
+  const file = isBatch ? env.ComSpec ?? process.env.ComSpec ?? "cmd.exe" : resolved
+  const commandLine = `"${resolved}" ${args.map(quoteForCmd).join(" ")}`
+  const spawnArgs = isBatch ? ["/d", "/s", "/c", `"${commandLine}"`] : args
+
   return new Promise((resolvePromise) => {
     let stdout = ""
     let stderr = ""
     let timedOut = false
     let settled = false
 
-    const child = spawn(command, args, {
+    const child = spawn(file, spawnArgs, {
       cwd: options.cwd,
-      env: options.env ?? process.env,
-      shell: process.platform === "win32",
+      env,
+      shell: false,
       windowsHide: true,
+      windowsVerbatimArguments: isBatch,
       stdio: ["ignore", "pipe", "pipe"],
     })
 
@@ -176,6 +222,12 @@ export async function runCommand(
     })
     child.on("close", (code) => finish(code))
   })
+}
+
+/** Set the terminal tab/window title (OSC 0). */
+export function setTerminalTitle(title: string): void {
+  if (!process.stdout.isTTY) return
+  process.stdout.write(`\x1b]0;${title}\x07`)
 }
 
 /** Last non-empty line of a command output, capped for a summary. */

@@ -220,6 +220,8 @@ export interface NormalizedModel {
   name: string
   description?: string
   ownedBy?: string
+  /** Human-readable company label derived from `owned_by`. */
+  vendor?: string
   created: number
   isOld: boolean
   type: NormalizedModelType

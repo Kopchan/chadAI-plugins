@@ -1,6 +1,6 @@
 # DSH chadAI
 
-Плагин DeepSeek Harness (Cordis) для OpenAI-совместимого API chad AI.
+Плагин DeepSeek Harness (Cordis) для OpenAI-совместимого API [chad AI](https://chadgpt.ru).
 
 Экспортирует:
 
@@ -63,16 +63,30 @@ dsh --profile web --dump-config
 - id: chadai
   name: dsh-chadai
   config:
-    apiKey: ${CHADAI_API_KEY}
+    apiKeyEnv: CHADAI_API_KEY
     baseURL: https://chadgpt.ru/api/v1
     showLegacy: true
     modelsTtlMs: 300000
     modelsDevTtlMs: 86400000
 ```
 
+Токен не нужно хранить в `cordis.patch.yml`. Укажите ссылку `apiKeyEnv` и
+положите ключ в общий файл credentials профиля:
+
+```yaml
+# $DSH_HOME/.credentials.yaml
+version: 1
+refs:
+  CHADAI_API_KEY: chad-…
+```
+
+Плагин резолвит ссылку через `ctx.credentials` при каждом запросе, поэтому
+ротация ключа не требует перезапуска.
+
 | Поле | По умолчанию | Описание |
 | --- | --- | --- |
-| `apiKey` | `CHADAI_API_KEY` | Bearer-токен |
+| `apiKey` | — | явный Bearer-токен (перекрывает `apiKeyEnv`) |
+| `apiKeyEnv` | `CHADAI_API_KEY` | ссылка на ключ в credentials/env |
 | `baseURL` | `https://chadgpt.ru/api/v1` | база API |
 | `showLegacy` | `false` | включить `chad AI (Legacy)` |
 | `includeNonChat` | `false` | embedding/transcription |
@@ -124,6 +138,3 @@ apply(ctx, {
 Они объявлены как optional peer dependencies, потому что поставляет их сам
 DSH.
 
-## Лицензия
-
-MIT.

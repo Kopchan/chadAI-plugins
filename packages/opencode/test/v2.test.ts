@@ -42,7 +42,7 @@ describe("OpenCode V2 mapping", () => {
     expect(info.id).toBe("gpt-6.3-astra")
     expect(info.providerID).toBe("chadai")
     expect(info.family).toBe("gpt-6.3-astra")
-    expect(info.name).toBe("GPT-6.3 Astra")
+    expect(info.name).toBe("OpenAI: GPT 6.3 Astra")
     expect(info.limit.context).toBeGreaterThan(0)
     expect(info.limit.output).toBeGreaterThan(0)
     expect(info.cost[0]?.input).toBeGreaterThan(0)

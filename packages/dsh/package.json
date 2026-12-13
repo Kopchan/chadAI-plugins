@@ -1,6 +1,6 @@
 {
   "name": "dsh-chadai",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "DeepSeek Harness (Cordis) provider plugin for the chad AI OpenAI-compatible gateway",
   "type": "module",
   "license": "MIT",
@@ -38,7 +38,9 @@
     "dev": "tsup --watch",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": {},
+  "dependencies": {
+    "yaml": "^2.9.1"
+  },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.1.0",
     "@deepseek-ai/dsh-llm": "0.2.2-rc.5",

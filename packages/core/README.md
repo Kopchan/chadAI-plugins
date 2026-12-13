@@ -1,6 +1,6 @@
 # chadAI Plugin Core
 
-Общий слой для адаптеров chad AI. Умеет читать расширенный
+Общий слой для адаптеров [chad AI](https://chadgpt.ru). Умеет читать расширенный
 `GET /v1/models`, обогащать модели из models.dev и отдавать единый
 `NormalizedModel`.
 
@@ -126,6 +126,3 @@ const config = await adapter.load({ apiKey: process.env.CHADAI_API_KEY })
 - все типы (`NormalizedModel`, `NormalizedCatalog`, `RawModel`,
   `ModelsDevCatalog`, `ChadAIConfig`, ...)
 
-## Лицензия
-
-MIT.

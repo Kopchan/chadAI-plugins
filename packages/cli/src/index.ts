@@ -1,4 +1,5 @@
-import { pathToFileURL } from "node:url"
+import { realpathSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import {
   cancel,
   confirm,
@@ -8,22 +9,61 @@ import {
   note,
   outro,
   spinner,
-  text,
 } from "@clack/prompts"
 import { KEY_PAGE_URL, modelsURL, verifyChadAIToken } from "chadai-plugin-core"
 import open from "open"
 import { parseArgs, USAGE } from "./args.js"
+import { askSecret, SECRET_CANCELLED } from "./prompt.js"
 import { createInstallers } from "./registry.js"
-import type { HarnessInstaller, InstallResult } from "./types.js"
-import { errorMessage } from "./utils.js"
+import type { HarnessInstaller, InstallContext, InstallResult } from "./types.js"
+import { errorMessage, setTerminalTitle } from "./utils.js"
+
+const APP_NAME = "chadAI Setup"
+const NON_INTERACTIVE_EXAMPLE =
+  "npx chadai-setup --no-tui --programs=dsh,opencode -t=<your-api-key>"
 
 type TokenCheck =
   | { kind: "valid" }
   | { kind: "invalid"; status: number }
   | { kind: "unknown"; reason: string }
 
-async function checkToken(token: string, baseUrl: string): Promise<TokenCheck> {
+interface Progress {
+  start(message: string): void
+  stop(message: string): void
+}
+
+/** Spinner for the TUI. */
+function clackProgress(): Progress {
   const progress = spinner()
+  let running = false
+  return {
+    start(message) {
+      progress.start(message)
+      running = true
+    },
+    stop(message) {
+      if (running) progress.stop(message)
+      else console.log(message)
+      running = false
+    },
+  }
+}
+
+/** Plain log lines for `--no-tui` (no ANSI animation in CI logs). */
+const plainProgress: Progress = {
+  start(message) {
+    console.log(message)
+  },
+  stop(message) {
+    console.log(message)
+  },
+}
+
+async function checkToken(
+  token: string,
+  baseUrl: string,
+  progress: Progress = clackProgress(),
+): Promise<TokenCheck> {
   progress.start("Проверяю токен…")
   try {
     // Cheap public gate requested by the setup flow.
@@ -61,7 +101,7 @@ async function openKeyPage(): Promise<void> {
   try {
     await open(KEY_PAGE_URL)
     note(
-      `Откройте ${KEY_PAGE_URL}, скопируйте API-ключ и вставьте его в поле ниже.`,
+      `Открыл ${KEY_PAGE_URL} в браузере.\nСкопируйте ключ и вставьте его в поле ниже.`,
       "Получение ключа",
     )
   } catch (error) {
@@ -75,27 +115,33 @@ async function openKeyPage(): Promise<void> {
 async function askToken(baseUrl: string): Promise<string> {
   if (!process.stdin.isTTY) {
     throw new Error(
-      "Нет TTY для интерактивного ввода. Передайте действующий токен аргументом или в CHADAI_API_KEY.",
+      `Нет TTY для интерактивного ввода. Используйте: ${NON_INTERACTIVE_EXAMPLE}`,
     )
   }
+
+  note(
+    [
+      `Токен можно получить здесь: ${KEY_PAGE_URL}`,
+      "Нажмите «Создать ключ», введите любое имя (например, Harness) и сразу скопируйте ключ.",
+      "Посмотреть ключ снова не получится — при потере придётся создать новый.",
+    ].join("\n\n"),
+    "Получение токена",
+  )
+
   for (;;) {
-    const value = await text({
+    const value = await askSecret({
       message: "API-токен chad AI",
-      placeholder: "chad-…",
+      hint: "[ Enter ] — открыть в браузере",
+      onEmpty: openKeyPage,
     })
 
-    if (isCancel(value)) {
+    if (value === SECRET_CANCELLED) {
       cancel("Настройка отменена.")
       process.exit(0)
     }
 
     const token = value.trim()
-    if (!token) {
-      // Empty Enter is the shortcut for "take me to the key page", then show
-      // the prompt again. Ctrl+C is handled above.
-      await openKeyPage()
-      continue
-    }
+    if (!token) continue
 
     const check = await checkToken(token, baseUrl)
     if (check.kind === "valid") return token
@@ -165,7 +211,71 @@ async function detectAll(installers: HarnessInstaller[]): Promise<Detection[]> {
   )
 }
 
-function summaryText(results: Array<{ installer: HarnessInstaller; result: InstallResult }>): string {
+function selectPrograms(
+  ids: readonly string[],
+  installers: HarnessInstaller[],
+): HarnessInstaller[] {
+  const available = installers.map((installer) => installer.id)
+  const unknown = ids.filter((id) => !available.includes(id))
+  if (unknown.length > 0) {
+    throw new Error(
+      `Неизвестная программа: ${unknown.join(", ")}. Доступны: ${available.join(", ")}`,
+    )
+  }
+  return installers.filter((installer) => ids.includes(installer.id))
+}
+
+async function pickPrograms(detections: Detection[]): Promise<HarnessInstaller[]> {
+  const selected = await multiselect({
+    message: "В какие программы подключить chad AI?",
+    options: detections.map(({ installer, detail, detected }) => ({
+      value: installer.id,
+      label: installer.name,
+      hint: `${installer.description} — ${detected ? `найдено: ${detail}` : `не найдено: ${detail}`}`,
+    })),
+    initialValues: detections.filter((item) => item.detected).map((item) => item.installer.id),
+    required: false,
+  })
+
+  if (isCancel(selected)) {
+    cancel("Настройка отменена.")
+    process.exit(0)
+  }
+  if (!Array.isArray(selected) || selected.length === 0) return []
+
+  return detections
+    .filter((item) => selected.includes(item.installer.id))
+    .map((item) => item.installer)
+}
+
+async function askLegacy(): Promise<boolean> {
+  note(
+    [
+      "chad AI — актуальные модели, например:",
+      "  OpenAI gpt-6.3-astra · Anthropic claude-5.5-opus · Google gemini-4-argon",
+      "",
+      "chad AI (Legacy) — устаревшие модели тех же компаний:",
+      "  OpenAI gpt-4.1 · Anthropic claude-4.1-opus · Google gemini-2.5-pro",
+      "",
+      "Legacy обычно дешевле, но слабее и без новых возможностей.",
+    ].join("\n"),
+    "Какие модели подключить",
+  )
+
+  const answer = await confirm({
+    message: "Подключить legacy-модели?",
+    initialValue: false,
+  })
+  if (isCancel(answer)) {
+    cancel("Настройка отменена.")
+    process.exit(0)
+  }
+  return answer
+}
+
+function summaryText(
+  results: Array<{ installer: HarnessInstaller; result: InstallResult }>,
+): string {
   return results
     .flatMap(({ installer, result }) => [
       `${installer.name}: ${result.ok ? "подключено" : "частично / с предупреждениями"}`,
@@ -173,6 +283,85 @@ function summaryText(results: Array<{ installer: HarnessInstaller; result: Insta
       ...result.warnings.map((warning) => `  ⚠ ${warning}`),
     ])
     .join("\n")
+}
+
+function groupsText(showLegacy: boolean): string {
+  return showLegacy
+    ? "• chad AI — актуальные модели\n• chad AI (Legacy) — устаревшие модели"
+    : "• chad AI — актуальные модели"
+}
+
+async function runInstallers(
+  installers: HarnessInstaller[],
+  context: InstallContext,
+  interactive: boolean,
+): Promise<Array<{ installer: HarnessInstaller; result: InstallResult }>> {
+  const results: Array<{ installer: HarnessInstaller; result: InstallResult }> = []
+
+  for (const installer of installers) {
+    if (interactive) {
+      const progress = spinner()
+      progress.start(`Настраиваю ${installer.name}…`)
+      try {
+        const result = await installer.install(context)
+        progress.stop(
+          result.ok ? `${installer.name}: готово` : `${installer.name}: с предупреждениями`,
+        )
+        results.push({ installer, result })
+      } catch (error) {
+        progress.stop(`${installer.name}: ошибка`)
+        results.push({
+          installer,
+          result: {
+            ok: false,
+            messages: [],
+            warnings: [errorMessage(error)],
+            configPaths: [],
+          },
+        })
+      }
+      continue
+    }
+
+    console.log(`Настраиваю ${installer.name}…`)
+    try {
+      const result = await installer.install(context)
+      console.log(`${installer.name}: ${result.ok ? "готово" : "с предупреждениями"}`)
+      results.push({ installer, result })
+    } catch (error) {
+      console.log(`${installer.name}: ошибка`)
+      results.push({
+        installer,
+        result: {
+          ok: false,
+          messages: [],
+          warnings: [errorMessage(error)],
+          configPaths: [],
+        },
+      })
+    }
+  }
+
+  return results
+}
+
+function requireToken(
+  options: { token?: string },
+  baseUrl: string,
+): Promise<string> {
+  if (!options.token) {
+    return Promise.reject(
+      new Error(`Не хватает токена: -t=<your-api-key>\nПример: ${NON_INTERACTIVE_EXAMPLE}`),
+    )
+  }
+  const token = options.token
+  return checkToken(token, baseUrl, plainProgress).then((check) => {
+    if (check.kind === "valid") return token
+    if (check.kind === "invalid") {
+      throw new Error(`Токен отклонён сервером (HTTP ${check.status})`)
+    }
+    throw new Error(`Не удалось проверить токен: ${check.reason}`)
+  })
 }
 
 /**
@@ -191,76 +380,88 @@ export async function main(
     return
   }
 
-  if (!process.stdin.isTTY) {
+  const installers = createInstallers()
+  const requested = options.programs
+    ? selectPrograms(options.programs, installers)
+    : undefined
+  const nonInteractive =
+    options.noTui || (requested !== undefined && options.token !== undefined)
+
+  if (options.noTui) {
+    const missing: string[] = []
+    if (!options.token) missing.push("-t=<your-api-key>")
+    if (!requested || requested.length === 0) missing.push("--programs=dsh,opencode")
+    if (missing.length > 0) {
+      throw new Error(
+        `Для --no-tui не хватает: ${missing.join(", ")}\nПример: ${NON_INTERACTIVE_EXAMPLE}`,
+      )
+    }
+  }
+
+  if (!nonInteractive && !process.stdin.isTTY) {
     throw new Error(
-      "Нет TTY для интерактивного ввода. Запустите chadai-setup в терминале.",
+      `Нет TTY для интерактивного режима.\nИспользуйте: ${NON_INTERACTIVE_EXAMPLE}`,
     )
   }
 
-  intro("chad AI setup")
-  note(`${KEY_PAGE_URL}\nBase URL: ${options.baseUrl}`, "Подключение")
+  setTerminalTitle(APP_NAME)
 
+  const showLegacy = options.showLegacy ?? true
+
+  if (nonInteractive) {
+    console.log(APP_NAME)
+    console.log(`Base URL: ${options.baseUrl}`)
+    const token = await requireToken(options, options.baseUrl)
+    const results = await runInstallers(
+      requested ?? [],
+      { token, baseUrl: options.baseUrl, showLegacy },
+      false,
+    )
+    console.log("")
+    console.log("Итог:")
+    console.log(summaryText(results))
+    console.log("")
+    console.log(groupsText(showLegacy))
+    return
+  }
+
+  intro(APP_NAME)
   const token = await obtainToken(options.token, options.baseUrl)
-  const installers = createInstallers()
   const detections = await detectAll(installers)
 
-  const selected = await multiselect({
-    message: "В какие программы подключить chad AI?",
-    options: detections.map(({ installer, detail, detected }) => ({
-      value: installer.id,
-      label: installer.name,
-      hint: `${installer.description} — ${detected ? `найдено: ${detail}` : `не найдено: ${detail}`}`,
-    })),
-    initialValues: detections.filter((item) => item.detected).map((item) => item.installer.id),
-    required: false,
-  })
-
-  if (isCancel(selected)) {
-    cancel("Настройка отменена.")
-    process.exit(0)
-  }
-  if (!Array.isArray(selected) || selected.length === 0) {
+  const selected = requested ?? (await pickPrograms(detections))
+  if (selected.length === 0) {
     note("Ничего не выбрано — конфигурация не изменялась.", "Пропуск")
     outro("Готово.")
     return
   }
 
-  const chosen = detections.filter((item) => selected.includes(item.installer.id))
-  const results: Array<{ installer: HarnessInstaller; result: InstallResult }> = []
+  const legacy = options.showLegacy ?? (await askLegacy())
 
-  for (const { installer } of chosen) {
-    const progress = spinner()
-    progress.start(`Настраиваю ${installer.name}…`)
-    try {
-      const result = await installer.install({ token, baseUrl: options.baseUrl })
-      progress.stop(result.ok ? `${installer.name}: готово` : `${installer.name}: с предупреждениями`)
-      results.push({ installer, result })
-    } catch (error) {
-      progress.stop(`${installer.name}: ошибка`)
-      results.push({
-        installer,
-        result: {
-          ok: false,
-          messages: [],
-          warnings: [errorMessage(error)],
-          configPaths: [],
-        },
-      })
-    }
-  }
+  const results = await runInstallers(
+    selected,
+    { token, baseUrl: options.baseUrl, showLegacy: legacy },
+    true,
+  )
 
   note(summaryText(results), "Итог")
-  note(
-    "• chad AI — активные модели\n• chad AI (Legacy) — устаревшие модели",
-    "Доступные группы моделей",
-  )
+  note(groupsText(legacy), "Доступные группы моделей")
   outro("Готово. Перезапустите приложения, если они были открыты.")
 }
 
 const entry = process.argv[1]
-if (entry && import.meta.url === pathToFileURL(entry).href) {
-  main().catch((error: unknown) => {
-    cancel(errorMessage(error))
-    process.exitCode = 1
-  })
+if (entry) {
+  // Compare real paths: `npm link` and `npx` execute the binary through a
+  // symlink, while `import.meta.url` already points at the resolved file.
+  try {
+    const self = realpathSync(fileURLToPath(import.meta.url))
+    if (realpathSync(entry) === self) {
+      main().catch((error: unknown) => {
+        cancel(errorMessage(error))
+        process.exitCode = 1
+      })
+    }
+  } catch {
+    // Not executed as a file (or the path disappeared); stay importable.
+  }
 }

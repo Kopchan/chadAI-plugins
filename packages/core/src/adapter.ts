@@ -102,6 +102,7 @@ export const createHarnessAdapter = defineHarnessAdapter
 function reasoningSpec(model: NormalizedModel): ProviderModelSpec["reasoning"] {
   const efforts = new Set<string>()
   let toggle = false
+  const thinkingVariant = /-thinking(?=$|-)/i.test(model.id)
   for (const option of model.metadata?.reasoning_options ?? []) {
     if (!option || typeof option !== "object") continue
     if (option.type === "toggle") toggle = true
@@ -118,7 +119,15 @@ function reasoningSpec(model: NormalizedModel): ProviderModelSpec["reasoning"] {
     // models.dev only recorded a toggle. Keep the UI useful.
     for (const effort of ["low", "medium", "high"]) efforts.add(effort)
   }
-  if (toggle) efforts.add("none")
+
+  if (thinkingVariant) {
+    // A `-thinking` id always reasons; "none"/"off" would contradict its name.
+    efforts.delete("none")
+    efforts.delete("off")
+    toggle = false
+  } else if (toggle) {
+    efforts.add("none")
+  }
 
   return {
     supported: true,

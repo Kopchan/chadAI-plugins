@@ -23,5 +23,6 @@ export default defineConfig({
     "@deepseek-ai/schemastery",
     "@earendil-works/pi-ai",
     "@earendil-works/pi-ai/api/openai-completions.lazy",
+    "yaml",
   ],
 })

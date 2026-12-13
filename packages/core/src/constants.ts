@@ -2,7 +2,15 @@
 export const DEFAULT_BASE_URL = "https://chadgpt.ru/api/v1"
 
 /** Public page where a user can obtain an API key. */
-export const KEY_PAGE_URL = "https://chadgpt.ru"
+export const KEY_PAGE_URL = "https://chadgpt.ru/profile/public-api"
+
+/**
+ * Public site root used as a cheap authenticated gate during setup.
+ *
+ * Deliberately separate from {@link KEY_PAGE_URL}: the profile page answers
+ * `401` to API keys, while the site root accepts them.
+ */
+export const VERIFY_URL = "https://chadgpt.ru"
 
 /** Default models.dev catalog endpoint. */
 export const DEFAULT_MODELS_DEV_URL = "https://models.dev/api.json"

@@ -95,33 +95,86 @@ function pluginOptions(options: {
   token: string
   baseUrl: string
   isDefaultBaseURL: boolean
+  showLegacy: boolean
 }): JsonObject {
   return {
     apiKey: options.token,
     ...(!options.isDefaultBaseURL ? { baseURL: options.baseUrl } : {}),
+    showLegacy: options.showLegacy,
   }
 }
 
+/** Package spec of a plugin entry, if it has one. */
+function pluginSpec(entry: unknown): string | undefined {
+  if (typeof entry === "string") return entry
+  if (Array.isArray(entry) && typeof entry[0] === "string") return entry[0]
+  if (isObject(entry) && typeof entry.package === "string") return entry.package
+  return undefined
+}
+
+/**
+ * Whether an entry is this plugin, including a local checkout such as
+ * `C:/…/chadai-plugins/packages/opencode` left by an earlier install.
+ */
 function isOurPluginEntry(entry: unknown): boolean {
-  return (
-    entry === OPENCODE_PLUGIN_NAME ||
-    (isObject(entry) && entry.package === OPENCODE_PLUGIN_NAME)
-  )
+  const spec = pluginSpec(entry)
+  if (!spec) return false
+  const normalized = spec.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "")
+  return normalized === OPENCODE_PLUGIN_NAME || normalized.endsWith("/packages/opencode")
+}
+
+/** Indexes of every entry that points at this plugin. */
+function ourEntryIndexes(entries: readonly unknown[]): number[] {
+  const indexes: number[] = []
+  entries.forEach((entry, index) => {
+    if (isOurPluginEntry(entry)) indexes.push(index)
+  })
+  return indexes
+}
+
+/** Remove duplicate entries, highest index first so earlier paths stay valid. */
+function dropDuplicates(
+  text: string,
+  key: "plugin" | "plugins",
+  indexes: readonly number[],
+): string {
+  let next = text
+  for (const index of [...indexes.slice(1)].sort((a, b) => b - a)) {
+    next = edit(next, [key, index], undefined)
+  }
+  return next
 }
 
 function updateV1(text: string, parsed: JsonObject, options: {
   token: string
   baseUrl: string
   isDefaultBaseURL: boolean
+  showLegacy: boolean
 }): string {
   let next = text
+  const pluginEntry = [OPENCODE_PLUGIN_NAME, { showLegacy: options.showLegacy }]
   const existingPlugin = parsed.plugin
-  if (!Array.isArray(existingPlugin) || !existingPlugin.includes(OPENCODE_PLUGIN_NAME)) {
-    if (Array.isArray(existingPlugin)) {
-      // Append one element to preserve comments and any hand-written entries.
-      next = edit(next, ["plugin", existingPlugin.length], OPENCODE_PLUGIN_NAME)
+
+  if (!Array.isArray(existingPlugin)) {
+    next = edit(next, ["plugin"], [pluginEntry])
+  } else {
+    const indexes = ourEntryIndexes(existingPlugin)
+    const index = indexes[0]
+    if (index === undefined) {
+      next = edit(next, ["plugin", existingPlugin.length], pluginEntry)
     } else {
-      next = edit(next, ["plugin"], [OPENCODE_PLUGIN_NAME])
+      const current = existingPlugin[index]
+      if (typeof current === "string") {
+        // A plain string cannot carry options, so upgrade it in place.
+        next = edit(next, ["plugin", index], pluginEntry)
+      } else if (Array.isArray(current)) {
+        const currentOptions = isObject(current[1]) ? current[1] : {}
+        next = edit(next, ["plugin", index], [
+          OPENCODE_PLUGIN_NAME,
+          { ...currentOptions, showLegacy: options.showLegacy },
+        ])
+      }
+      next = dropDuplicates(next, "plugin", indexes)
     }
   }
 
@@ -148,6 +201,7 @@ function updateV2(text: string, parsed: JsonObject, options: {
   token: string
   baseUrl: string
   isDefaultBaseURL: boolean
+  showLegacy: boolean
 }): string {
   let next = text
   const plugins = parsed.plugins
@@ -160,27 +214,27 @@ function updateV2(text: string, parsed: JsonObject, options: {
     return edit(next, ["plugins"], [entry])
   }
 
-  const index = plugins.findIndex(isOurPluginEntry)
-  if (index < 0) {
+  const indexes = ourEntryIndexes(plugins)
+  const index = indexes[0]
+  if (index === undefined) {
     return edit(next, ["plugins", plugins.length], entry)
   }
 
   const current = plugins[index]
   if (isObject(current)) {
-    const currentOptions = current.options
-    if (!isObject(currentOptions)) {
-      return edit(next, ["plugins", index, "options"], entry.options)
-    }
-    next = edit(next, ["plugins", index, "options", "apiKey"], options.token)
-    if (!options.isDefaultBaseURL) {
-      next = edit(next, ["plugins", index, "options", "baseURL"], options.baseUrl)
-    }
-    return next
+    const currentOptions = isObject(current.options) ? current.options : {}
+    next = edit(next, ["plugins", index], {
+      ...current,
+      package: OPENCODE_PLUGIN_NAME,
+      options: { ...currentOptions, ...entry.options },
+    })
+  } else {
+    // A plain string or tuple cannot carry the token in V2, so replace it
+    // with the object form while keeping its position and comments.
+    next = edit(next, ["plugins", index], entry)
   }
 
-  // A plain string entry cannot carry the token, so replace it with the
-  // object form while keeping its position and all surrounding comments.
-  return edit(next, ["plugins", index], entry)
+  return dropDuplicates(next, "plugins", indexes)
 }
 
 /**
@@ -192,9 +246,15 @@ function updateV2(text: string, parsed: JsonObject, options: {
  */
 export function updateOpenCodeConfigText(
   text: string,
-  options: { token: string; baseUrl: string; isDefaultBaseURL: boolean },
+  input: {
+    token: string
+    baseUrl: string
+    isDefaultBaseURL: boolean
+    showLegacy?: boolean
+  },
   mode: OpenCodeConfigMode = "v1",
 ): string {
+  const options = { ...input, showLegacy: input.showLegacy ?? true }
   const parsed = parseConfig(text.trim() ? text : INITIAL_CONFIG)
   const next = mode === "v2" ? updateV2(text.trim() ? text : INITIAL_CONFIG, parsed, options) : updateV1(text.trim() ? text : INITIAL_CONFIG, parsed, options)
   return next.endsWith("\n") ? next : `${next}\n`
@@ -207,7 +267,12 @@ export interface OpenCodeWriteResult {
 
 /** Create or update the OpenCode config file. */
 export async function writeOpenCodeConfig(
-  options: { token: string; baseUrl: string; isDefaultBaseURL: boolean },
+  options: {
+    token: string
+    baseUrl: string
+    isDefaultBaseURL: boolean
+    showLegacy?: boolean
+  },
   env: NodeJS.ProcessEnv = process.env,
   home?: string,
   mode: OpenCodeConfigMode = "v1",
@@ -243,6 +308,7 @@ async function installOpenCode(context: InstallContext): Promise<InstallResult> 
       token: context.token,
       baseUrl: context.baseUrl,
       isDefaultBaseURL: context.baseUrl.replace(/\/+$/, "") === DEFAULT_BASE_URL,
+      showLegacy: context.showLegacy,
     },
     process.env,
     undefined,
@@ -254,8 +320,12 @@ async function installOpenCode(context: InstallContext): Promise<InstallResult> 
       `OpenCode config: ${result.path} (${mode})`,
       `Плагин: ${OPENCODE_PLUGIN_NAME}`,
       mode === "v2"
-        ? "Плагин добавлен в plugins; токен передан в его options.apiKey"
-        : "Токен записан в provider.chadai.options.apiKey",
+        ? `Плагин добавлен в plugins; токен передан в его options.apiKey, legacy: ${
+            context.showLegacy ? "да" : "нет"
+          }`
+        : `Токен записан в provider.chadai.options.apiKey, legacy: ${
+            context.showLegacy ? "да" : "нет"
+          }`,
     ],
     warnings: result.changed ? [] : ["Конфиг уже содержал актуальные значения"],
     configPaths: [result.path],

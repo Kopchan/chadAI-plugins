@@ -31,8 +31,38 @@ describe("CLI arguments", () => {
     expect(options.token).toBeUndefined()
   })
 
+  it("accepts -t/--token, --programs and --no-tui", () => {
+    const short = parseArgs(["-t", "chad-short", "--programs=opencode,dsh"], { PATH: "" })
+    expect(short.token).toBe("chad-short")
+    expect(short.programs).toEqual(["opencode", "dsh"])
+    expect(short.noTui).toBe(false)
+
+    // PowerShell splits `-t=<token>` into two arguments.
+    const split = parseArgs(["-t=", "chad-split", "--programs=dsh"], { PATH: "" })
+    expect(split.token).toBe("chad-split")
+
+    const long = parseArgs(
+      ["--token=chad-long", "--programs", "dsh,opencode", "--no-tui", "--no-legacy"],
+      { PATH: "" },
+    )
+    expect(long.token).toBe("chad-long")
+    expect(long.programs).toEqual(["dsh", "opencode"])
+    expect(long.noTui).toBe(true)
+    expect(long.showLegacy).toBe(false)
+  })
+
+  it("last legacy flag wins and duplicates are removed", () => {
+    const options = parseArgs(
+      ["--legacy", "--no-legacy", "--programs=opencode", "--programs=opencode,dsh"],
+      { PATH: "" },
+    )
+    expect(options.showLegacy).toBe(false)
+    expect(options.programs).toEqual(["opencode", "dsh"])
+  })
+
   it("rejects malformed URLs and unknown flags", () => {
     expect(() => parseArgs(["--base-url", "not a url"], { PATH: "" })).toThrow()
     expect(() => parseArgs(["--wat"], { PATH: "" })).toThrow()
+    expect(() => parseArgs(["--programs="], { PATH: "" })).toThrow()
   })
 })

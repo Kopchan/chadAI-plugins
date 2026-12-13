@@ -1,6 +1,6 @@
 # OpenCode chadAI
 
-Плагин OpenCode для OpenAI-совместимого API chad AI.
+Плагин OpenCode для OpenAI-совместимого API [chad AI](https://chadgpt.ru).
 
 Регистрирует два провайдера:
 
@@ -138,6 +138,3 @@ import plugin from "opencode-chadai"
 // V1: plugin.server(input, options)
 ```
 
-## Лицензия
-
-MIT.

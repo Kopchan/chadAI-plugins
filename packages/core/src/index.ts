@@ -20,6 +20,7 @@ export {
   KEY_PAGE_URL,
   LAB_PROVIDER_ALIASES,
   PROVIDER_PRIORITY,
+  VERIFY_URL,
 } from "./constants.js"
 export {
   buildProviderSpecs,

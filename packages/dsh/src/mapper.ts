@@ -19,6 +19,11 @@ export function toPiModel(
 ): Model<"openai-completions"> {
   const contextWindow = Math.max(1, model.limit.context)
   const maxTokens = Math.max(1, Math.min(model.limit.output, contextWindow))
+  // A `-thinking` id means the gateway always reasons for this model, even
+  // when metadata does not flag it. Without this, DSH would offer only `off`
+  // for a thinking model while its non-thinking sibling offers full efforts.
+  const thinkingVariant = /(?:^|[-_])thinking(?:$|[-_])/i.test(model.id)
+  const reasoning = model.capabilities.reasoning || thinkingVariant
 
   return {
     id: model.id,
@@ -27,7 +32,7 @@ export function toPiModel(
     baseUrl: baseURL,
     api: "openai-completions",
     input: piInput(model),
-    reasoning: model.capabilities.reasoning,
+    reasoning,
     cost: {
       input: model.cost.input,
       output: model.cost.output,
@@ -36,7 +41,8 @@ export function toPiModel(
     },
     contextWindow,
     maxTokens,
-    ...(model.capabilities.reasoning
+    ...(thinkingVariant ? { thinkingLevelMap: { off: null } } : {}),
+    ...(reasoning
       ? {
           compat: {
             // chad AI speaks the OpenAI chat-completions dialect and forwards

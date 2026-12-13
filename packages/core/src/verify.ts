@@ -1,4 +1,4 @@
-import { DEFAULT_TIMEOUT_MS, KEY_PAGE_URL } from "./constants.js"
+import { DEFAULT_TIMEOUT_MS, VERIFY_URL } from "./constants.js"
 import { HttpError } from "./http.js"
 import type { FetchLike } from "./types.js"
 
@@ -30,9 +30,9 @@ export interface TokenVerification {
  */
 export async function verifyChadAIToken(options: VerifyTokenOptions): Promise<TokenVerification> {
   const token = options.token.trim()
-  if (!token) throw new HttpError("Token is empty", { url: options.verifyURL ?? KEY_PAGE_URL })
+  if (!token) throw new HttpError("Token is empty", { url: options.verifyURL ?? VERIFY_URL })
 
-  const url = options.verifyURL?.trim() || KEY_PAGE_URL
+  const url = options.verifyURL?.trim() || VERIFY_URL
   const fetchImpl = options.fetch ?? globalThis.fetch
   if (typeof fetchImpl !== "function") {
     throw new HttpError("No fetch implementation is available", { url })

@@ -2,6 +2,8 @@
 export interface InstallContext {
   token: string
   baseUrl: string
+  /** Register the legacy model group next to the active one. */
+  showLegacy: boolean
 }
 
 /** Outcome of one harness installation. */
@@ -37,4 +39,10 @@ export interface CliOptions {
   token?: string
   baseUrl: string
   help: boolean
+  /** Never ask questions; require token and programs up front. */
+  noTui: boolean
+  /** Harness ids selected with `--programs`. */
+  programs?: string[]
+  /** `--legacy` / `--no-legacy`; undefined means ask in the TUI. */
+  showLegacy?: boolean
 }

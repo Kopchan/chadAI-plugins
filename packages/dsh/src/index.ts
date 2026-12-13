@@ -12,11 +12,11 @@ import type {
 } from "@earendil-works/pi-ai"
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy"
 import {
+  API_KEY_ENV,
   createChadAIClient,
   createFallbackCatalog,
   effectiveBaseURL,
   errorMessage,
-  resolveApiKey,
   type ChadAIConfig,
   type NormalizedCatalog,
 } from "chadai-plugin-core"
@@ -24,6 +24,7 @@ import { homedir } from "node:os"
 import { resolve as resolvePath } from "node:path"
 import { access } from "node:fs/promises"
 import { Config, type ChadAIDshConfig } from "./config.js"
+import { readCredentialRef } from "./credentials.js"
 import { mapRouteModels } from "./mapper.js"
 
 export { Config } from "./config.js"
@@ -33,7 +34,10 @@ export { mapRouteModels, toPiModel } from "./mapper.js"
 export const name = "chadai"
 export const inject = ["llm"]
 
-const API_KEY_ENV = "CHADAI_API_KEY"
+/** The part of `ctx.credentials` this plugin uses. */
+interface CredentialService {
+  resolve(ref: string): Promise<{ value: string } | undefined>
+}
 
 /** The DSH seam this plugin needs. Kept structural so tests can mount it. */
 export interface ChadAIDshContext {
@@ -83,19 +87,22 @@ const AUTH_CONTEXT: AuthContext = {
   },
 }
 
-function buildProviderAuth(getKey: () => string | undefined): ProviderAuth {
+function buildProviderAuth(
+  getKey: () => Promise<string | undefined>,
+  ref: string,
+): ProviderAuth {
   return {
     apiKey: {
       name: "chad AI API key",
       async check() {
-        return getKey()
-          ? { type: "api_key", source: API_KEY_ENV }
+        return (await getKey())
+          ? { type: "api_key", source: ref }
           : undefined
       },
       async resolve() {
-        const apiKey = getKey()
+        const apiKey = await getKey()
         return apiKey
-          ? { auth: { apiKey }, source: API_KEY_ENV }
+          ? { auth: { apiKey }, source: ref }
           : undefined
       },
     },
@@ -112,13 +119,14 @@ function buildDynamicProvider(
   displayName: string,
   baseURL: string,
   live: LiveModels,
-  getKey: () => string | undefined,
+  getKey: () => Promise<string | undefined>,
+  apiKeyRef: string,
 ): Provider {
   const base = createProvider({
     id,
     name: displayName,
     baseUrl: baseURL,
-    auth: buildProviderAuth(getKey),
+    auth: buildProviderAuth(getKey, apiKeyRef),
     models: live.current,
     api: { "openai-completions": openAICompletionsApi() },
   })
@@ -150,6 +158,43 @@ function toCoreConfig(config: ChadAIDshConfig): ChadAIConfig {
   }
 }
 
+/** Reference name used to resolve the API key through the harness. */
+export function apiKeyReference(config: ChadAIDshConfig): string {
+  return config.apiKeyEnv?.trim() || API_KEY_ENV
+}
+
+/**
+ * Resolve the key per operation: explicit config first, then the harness
+ * credential service (which reads `$DSH_HOME/.credentials.yaml`), then the
+ * process environment. Per-call resolution matches DSH's own credential seam,
+ * so a rotated key reaches the next request without a restart.
+ */
+function createApiKeyResolver(
+  dsh: ChadAIDshContext,
+  config: ChadAIDshConfig,
+): () => Promise<string | undefined> {
+  const ref = apiKeyReference(config)
+  return async () => {
+    const explicit = config.apiKey?.trim()
+    if (explicit) return explicit
+
+    const credentials = dsh.get?.<CredentialService>("credentials")
+    if (credentials) {
+      try {
+        const resolved = await credentials.resolve(ref)
+        if (resolved?.value) return resolved.value
+      } catch {
+        // Fall through to the process environment.
+      }
+    }
+
+    const fromEnv = process.env[ref]?.trim()
+    if (fromEnv) return fromEnv
+
+    return readCredentialRef(ref)
+  }
+}
+
 interface RouteState {
   id: string
   displayName: string
@@ -172,7 +217,8 @@ export function apply(ctx: Context | ChadAIDshContext, input: ChadAIDshConfig = 
   const config = input ?? {}
   const dsh = ctx as ChadAIDshContext
   const baseURL = effectiveBaseURL(toCoreConfig(config))
-  const getKey = (): string | undefined => resolveApiKey(toCoreConfig(config))
+  const getKey = createApiKeyResolver(dsh, config)
+  const keyRef = apiKeyReference(config)
   const includeNonChat = config.includeNonChat === true
   const showLegacy = config.showLegacy === true
 
@@ -205,7 +251,7 @@ export function apply(ctx: Context | ChadAIDshContext, input: ChadAIDshConfig = 
       displayName: activeName,
       legacy: false,
       live: activeLive,
-      provider: buildDynamicProvider(activeID, activeName, baseURL, activeLive, getKey),
+      provider: buildDynamicProvider(activeID, activeName, baseURL, activeLive, getKey, keyRef),
     },
   ]
 
@@ -215,7 +261,14 @@ export function apply(ctx: Context | ChadAIDshContext, input: ChadAIDshConfig = 
       displayName: legacyName,
       legacy: true,
       live: legacyLive,
-      provider: buildDynamicProvider(legacyID, legacyName, baseURL, legacyLive, getKey),
+      provider: buildDynamicProvider(
+        legacyID,
+        legacyName,
+        baseURL,
+        legacyLive,
+        getKey,
+        keyRef,
+      ),
     })
   }
 
@@ -256,9 +309,15 @@ export function apply(ctx: Context | ChadAIDshContext, input: ChadAIDshConfig = 
 
   // The catalog fetch is intentionally fire-and-forget: `apply` is synchronous
   // in Cordis, and the bundled models above keep the route usable meanwhile.
-  const client = createChadAIClient(toCoreConfig(config))
-  void client
-    .load()
+  // Resolve the key first so a credential stored only in DSH's credentials
+  // file still authorizes the `/models` request.
+  void getKey()
+    .then((apiKey) =>
+      createChadAIClient({
+        ...toCoreConfig(config),
+        ...(apiKey ? { apiKey } : {}),
+      }).load(),
+    )
     .then((catalog: NormalizedCatalog) => {
       activeLive.current = mapRouteModels(catalog, {
         legacy: false,

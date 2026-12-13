@@ -3,14 +3,26 @@ import type { CliOptions } from "./types.js"
 
 /** Human-readable usage text. */
 export const USAGE = `
-chadai-setup [token] [--base-url <url>]
+chadAI Setup — подключение плагинов chad AI к OpenCode и DeepSeek Harness.
 
-  token                 API-токен chad AI (chad-…). Если не указан,
-                        берётся из CHADAI_API_KEY или запрашивается в TUI.
-  --base-url <url>      Base URL API. По умолчанию ${DEFAULT_BASE_URL}
-  -h, --help            Показать эту справку
+chadai-setup [token] [options]
 
-Ключ можно получить на ${KEY_PAGE_URL}
+  -t, --token <token>     API-токен chad AI (chad-…). Если не указан,
+                          берётся из CHADAI_API_KEY или запрашивается в TUI.
+      --programs <list>   opencode,dsh — выбрать программы без вопросов.
+      --no-tui            Без интерактивного режима. Нужны --programs и -t.
+      --legacy            Подключить устаревшие модели (chad AI Legacy).
+      --no-legacy         Только актуальные модели.
+      --base-url <url>    Base URL API. По умолчанию ${DEFAULT_BASE_URL}
+  -h, --help              Показать эту справку
+
+Токен можно получить здесь: ${KEY_PAGE_URL}
+
+Примеры:
+  npx chadai-setup
+  npx chadai-setup -t=chad-…
+  npx chadai-setup --programs=opencode,dsh -t=chad-…
+  npx chadai-setup --no-tui --programs=dsh,opencode --no-legacy -t=<your-api-key>
 `.trim()
 
 function normalizeBaseURL(value: string): string {
@@ -28,11 +40,41 @@ function normalizeBaseURL(value: string): string {
   return trimmed
 }
 
+function parsePrograms(value: string): string[] {
+  const ids = value
+    .split(",")
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean)
+  if (ids.length === 0) throw new Error("--programs требует список: opencode,dsh")
+  return ids
+}
+
+/** Read the value of an option given as `--flag value` or `--flag=value`. */
+function optionValue(
+  argv: readonly string[],
+  index: number,
+  argument: string,
+  name: string,
+): { value: string; consumed: number } {
+  const prefix = `${name}=`
+  if (argument.startsWith(prefix)) {
+    const inline = argument.slice(prefix.length)
+    if (inline) return { value: inline, consumed: 0 }
+    // PowerShell may split `-t=<token>` into `-t=` and `<token>`.
+    const next = argv[index + 1]
+    if (!next || next.startsWith("-")) throw new Error(`${name} требует значение`)
+    return { value: next, consumed: 1 }
+  }
+  const value = argv[index + 1]
+  if (!value || value.startsWith("-")) throw new Error(`${name} требует значение`)
+  return { value, consumed: 1 }
+}
+
 /**
- * Parse `npx chadai-setup [token] [--base-url <url>]`.
+ * Parse `chadai-setup [token] [--token <token>] [--programs a,b] [--no-tui]`.
  *
  * Environment precedence: explicit flag > `CHADAI_API_KEY`/`CHADAI_BASE_URL`
- * > built-in defaults. A positional token argument wins over the environment.
+ * > built-in defaults. A positional token argument loses to `-t/--token`.
  */
 export function parseArgs(
   argv: readonly string[] = process.argv.slice(2),
@@ -41,6 +83,9 @@ export function parseArgs(
   let token: string | undefined
   let baseUrl = env.CHADAI_BASE_URL?.trim() || DEFAULT_BASE_URL
   let help = false
+  let noTui = false
+  let showLegacy: boolean | undefined
+  const programs: string[] = []
 
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
@@ -51,16 +96,39 @@ export function parseArgs(
       continue
     }
 
-    if (argument === "--base-url") {
-      const value = argv[index + 1]
-      if (!value) throw new Error("--base-url требует значение")
-      baseUrl = value
-      index += 1
+    if (argument === "-t" || argument === "--token" || argument.startsWith("-t=") || argument.startsWith("--token=")) {
+      const { value, consumed } = optionValue(argv, index, argument, argument.startsWith("--token") ? "--token" : "-t")
+      token = value
+      index += consumed
       continue
     }
 
-    if (argument.startsWith("--base-url=")) {
-      baseUrl = argument.slice("--base-url=".length)
+    if (argument === "--programs" || argument.startsWith("--programs=")) {
+      const { value, consumed } = optionValue(argv, index, argument, "--programs")
+      programs.push(...parsePrograms(value))
+      index += consumed
+      continue
+    }
+
+    if (argument === "--no-tui") {
+      noTui = true
+      continue
+    }
+
+    if (argument === "--legacy") {
+      showLegacy = true
+      continue
+    }
+
+    if (argument === "--no-legacy") {
+      showLegacy = false
+      continue
+    }
+
+    if (argument === "--base-url" || argument.startsWith("--base-url=")) {
+      const { value, consumed } = optionValue(argv, index, argument, "--base-url")
+      baseUrl = value
+      index += consumed
       continue
     }
 
@@ -77,9 +145,13 @@ export function parseArgs(
   }
 
   const environmentToken = env.CHADAI_API_KEY?.trim()
+  const selectedPrograms = programs.length > 0 ? [...new Set(programs)] : undefined
   return {
     ...(token?.trim() ? { token: token.trim() } : environmentToken ? { token: environmentToken } : {}),
     baseUrl: normalizeBaseURL(baseUrl),
     help,
+    noTui,
+    ...(selectedPrograms ? { programs: selectedPrograms } : {}),
+    ...(showLegacy !== undefined ? { showLegacy } : {}),
   }
 }

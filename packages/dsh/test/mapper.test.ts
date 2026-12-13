@@ -78,4 +78,34 @@ describe("DSH pi-ai mapping", () => {
     )
     expect(model.maxTokens).toBe(1000)
   })
+
+  it("treats a -thinking id as reasoning even when metadata says otherwise", () => {
+    const model = toPiModel(
+      {
+        id: "grok-4.7-thinking",
+        name: "xAI: Grok 4.7 (Thinking)",
+        created: 0,
+        isOld: false,
+        type: "chat",
+        limit: { context: 1000, output: 5000 },
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+        capabilities: {
+          reasoning: false,
+          toolCall: true,
+          attachment: false,
+          temperature: true,
+          structuredOutput: false,
+        },
+        modalities: { input: ["text"], output: ["text"] },
+        supportedParameters: [],
+        raw: { id: "grok-4.7-thinking" },
+        sources: { model: "chadai", metadata: "none", pricing: "default" },
+      },
+      "chadai",
+      "https://example.test/v1",
+    )
+    expect(model.reasoning).toBe(true)
+    expect(model.compat?.supportsReasoningEffort).toBe(true)
+    expect(model.thinkingLevelMap?.off).toBeNull()
+  })
 })

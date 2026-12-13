@@ -1,6 +1,6 @@
 # chadAI Plugins
 
-Монорепозиторий интеграций OpenAI-совместимого API chad AI в ИИ-клиенты
+Монорепозиторий интеграций OpenAI-совместимого API [chad AI](https://chadgpt.ru) в ИИ-клиенты
 (harnesses). Один общий слой нормализации, два готовых адаптера:
 
 | Пакет | Назначение |
@@ -80,18 +80,25 @@ export const clineAdapter = createHarnessAdapter("cline", (catalog) => ({
 
 ## Быстрый старт
 
-После публикации пакетов:
-
 ```bash
 npx chadai-setup
 ```
 
-Утилита проведёт по шагам: проверит токен, найдёт OpenCode/DSH, предложит
-выбрать программы и обновит их конфиги. Токен можно передать сразу:
+`chadAI Setup` проведёт по шагам: проверит токен, найдёт OpenCode/DSH,
+спросит программы и нужны ли legacy-модели, затем обновит конфиги. Токен можно
+передать сразу, а с `--programs` — пропустить вопросы:
 
 ```bash
-npx chadai-setup chad-xxxxxxxxxxxxxxxx
+npx chadai-setup -t=chad-xxxxxxxxxxxxxxxx
+npx chadai-setup --programs=opencode,dsh -t=chad-xxxxxxxxxxxxxxxx
+npx chadai-setup --no-tui --programs=dsh,opencode --no-legacy -t=<your-api-key>
 ```
+
+`--no-tui` требует `--programs` и токен: без них утилита подскажет, чего не
+хватает. В интерактивном режиме ввод токена скрыт, а пустой `Enter` открывает
+<https://chadgpt.ru/profile/public-api>.
+
+![chadAI Setup](packages/cli/assets/chadai-setup.png)
 
 Подробности: [`packages/cli/README.md`](packages/cli/README.md).
 
@@ -118,13 +125,13 @@ $env:CHADAI_API_KEY = "chad-..."
 git. API-ключ никогда не пишется в кэш и не попадает в генерируемый
 `NormalizedCatalog`.
 
-## OpenCode
+## Ручная настройка OpenCode
 
 Плагин универсальный: V1 получает хук `config(config)`, V2 — `setup(ctx)` с
 `ctx.provider.transform`. В обоих случаях регистрируются:
 
 - `chadai` → **chad AI**;
-- `chadai-legacy` → **chad AI (Legacy)**.
+- `chadai-legacy` → **chad AI (Legacy)** при `showLegacy: true`.
 
 V1 использует `@ai-sdk/openai-compatible`, V2 — 
 `@opencode/ai/providers/openai-compatible`.
@@ -134,7 +141,10 @@ V1 использует `@ai-sdk/openai-compatible`, V2 —
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugin": ["opencode-chadai"],
+  "plugin": [["opencode-chadai", { "showLegacy": true }]],
+  "provider": {
+    "chadai": { "options": { "apiKey": "chad-…" } }
+  },
   "model": "chadai/gpt-6.3-astra"
 }
 ```
@@ -147,7 +157,7 @@ V1 использует `@ai-sdk/openai-compatible`, V2 —
   "plugins": [
     {
       "package": "opencode-chadai",
-      "options": { "showLegacy": true }
+      "options": { "apiKey": "chad-…", "showLegacy": true }
     }
   ],
   "model": "chadai/gpt-6.3-astra"
@@ -170,9 +180,9 @@ V1 использует `@ai-sdk/openai-compatible`, V2 —
 }
 ```
 
-Подробности: [`packages/opencode/README.md`](packages/opencode/README.md).
+Подробности: [opencode-chadai](https://github.com/Kopchan/chadai-plugins/tree/main/packages/opencode#readme).
 
-## DeepSeek Harness (Cordis)
+## Ручная настройка DeepSeek Harness (Cordis)
 
 Плагин экспортирует `apply(ctx, config)`, schema `Config` и поле
 `dsh.bundle` в `package.json`. Регистрирует маршруты `chadai` и, при
@@ -180,10 +190,32 @@ V1 использует `@ai-sdk/openai-compatible`, V2 —
 pi-ai-модели.
 
 ```bash
-dsh plugin --profile web add file:C:\path\to\chadai-plugins\packages\dsh
+dsh plugin --profile web add dsh-chadai
 ```
 
-Подробности: [`packages/dsh/README.md`](packages/dsh/README.md).
+Профильный патч — только ссылка на ключ:
+
+```yaml
+# ~/.dsh/profiles/web/cordis.patch.yml
+- id: chadai
+  config:
+    apiKeyEnv: CHADAI_API_KEY
+    showLegacy: true
+```
+
+Сам ключ лежит в общем credentials-файле:
+
+```yaml
+# ~/.dsh/.credentials.yaml
+version: 1
+refs:
+  CHADAI_API_KEY: chad-…
+```
+
+Плагин резолвит `${CHADAI_API_KEY}` через `ctx.credentials` при каждом запросе,
+поэтому ключ можно менять без правки профиля и перезапуска.
+
+Подробности: [dsh-chadai](https://github.com/Kopchan/chadai-plugins/tree/main/packages/dsh#readme).
 
 ## Публикация через npm Trusted Publishers
 
