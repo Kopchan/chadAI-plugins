@@ -70,7 +70,7 @@ dsh --profile web --dump-config
     modelsDevTtlMs: 86400000
 ```
 
-Токен не нужно хранить в `cordis.patch.yml`. Укажите ссылку `apiKeyEnv` и
+API ключ не нужно хранить в `cordis.patch.yml`. Укажите ссылку `apiKeyEnv` и
 положите ключ в общий файл credentials профиля:
 
 ```yaml
@@ -85,7 +85,7 @@ refs:
 
 | Поле | По умолчанию | Описание |
 | --- | --- | --- |
-| `apiKey` | — | явный Bearer-токен (перекрывает `apiKeyEnv`) |
+| `apiKey` | — | явный Bearer API ключ (перекрывает `apiKeyEnv`) |
 | `apiKeyEnv` | `CHADAI_API_KEY` | ссылка на ключ в credentials/env |
 | `baseURL` | `https://chadgpt.ru/api/v1` | база API |
 | `showLegacy` | `false` | включить `chad AI (Legacy)` |

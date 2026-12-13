@@ -43,7 +43,7 @@ await client.load({ forceRefresh: true })
 | --- | --- | --- |
 | `baseURL` | `https://chadgpt.ru/api/v1` | к `baseURL` добавляется `/models` |
 | `modelsURL` | — | полный URL, приоритетнее `baseURL` |
-| `apiKey` | `CHADAI_API_KEY` | Bearer-токен |
+| `apiKey` | `CHADAI_API_KEY` | Bearer API ключ |
 | `headers` | — | дополнительные заголовки |
 | `cacheDir` | `%LOCALAPPDATA%/chadai/cache` или `~/.cache/chadai` | диск-кэш |
 | `modelsTtlMs` | 300000 | TTL `/models` |

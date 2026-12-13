@@ -1,70 +1,84 @@
 # chadAI Setup
 
-Кроссплатформенная CLI/TUI-утилита, которая **устанавливает и настраивает плагины**
-[chad AI](https://chadgpt.ru) для OpenCode и DeepSeek Harness (DSH).
+Кроссплатформенная CLI/TUI-утилита, которая устанавливает **плагины**
+[chad AI](https://chadgpt.ru) для **OpenCode** и **DeepSeek Harness** (DSH)
+и подключает модели агрегатора.
 
 ```bash
 npx chadai-setup
 npx chadai-setup -t=chad-xxxxxxxxxxxxxxxx
-npx chadai-setup --programs=opencode,dsh -t=chad-xxxxxxxxxxxxxxxx
-npx chadai-setup --no-tui --programs=dsh,opencode --no-legacy -t=<your-api-key>
+npx chadai-setup --no-tui --programs=dsh,opencode --no-legacy -t=<ваш-api-ключ>
 ```
 
-![chadAI Setup: скрытый ввод токена, выбор программ, legacy-модели и итог](assets/chadai-setup.png)
+![chadAI Setup: скрытый ввод API ключа, выбор программ, legacy-модели и итог](assets/chadai-setup.png)
 
-## Чем отличается от `npx chadai-connect`
+## Чем отличается от [chadAI Connect](https://npmjs.com/package/chadai-connect)
 
 Обе утилиты подключают chad AI, но делают это по-разному.
 
 **`npx chadai-connect`** — разовый генератор статического конфига:
 
-- забирает `/v1/models` один раз и показывает модели колонками по `owned_by`;
-- записывает выбранные модели прямо в конфиг: в OpenCode V2 — в
-  `providers.chadai.models`, в V1 — в массив `provider.chadai.models`, в DSH —
-  в маршрут `llm-pi-ai`;
-- контекст, vision и reasoning берёт из эвристик по семейству модели (таблица в
-  его README), а не из models.dev;
-- синхронизирует список с API: модели, исчезнувшие из ответа, удаляются из
-  конфига;
-- перезаписывает JSONC как обычный JSON — комментарии теряются;
-- не делит модели на активные и legacy и не создаёт effort-варианты для
-  OpenCode V2;
-- после запуска ничего не обновляет: новые модели и цены появятся только после
-  повторного запуска.
+- забирает `/v1/models` один раз и показывает модели колонками;
+- записывает выбранные модели прямо в конфиг;
+- переиспользует API ключ из конфигов для опроса списка, а не запрашивает новый;
+- контекст, vision и reasoning берёт из эвристик по семейству модели (таблица в его README);
+- новые модели и цены появятся только после повторного запуска.
 
-**`chadai-setup`** — установщик плагинов:
+**`npx chadai-setup`** — установщик плагинов:
 
-- ставит `opencode-chadai` или `dsh-chadai` и прописывает провайдер в конфиг
-  harness;
-- каталог моделей загружает сам плагин из `/v1/models` при работе и обогащает
-  его из models.dev: лимиты, цены, vision и reasoning обновляются без повторного
-  запуска установщика;
-- делит каталог на `chad AI` (активные) и `chad AI (Legacy)`;
-- строит effort-варианты (`low`, `medium`, `high`, `max`, …) из
-  `reasoning_options` models.dev для OpenCode V2;
-- поддерживает OpenCode V1 и V2 одним пакетом и не трогает существующих
-  провайдеров (например, `chadai3`);
-- редактирует `opencode.jsonc` через `jsonc-parser`, сохраняя комментарии;
-- настраивает DSH-плагин и профиль.
+- ставит плагины (`opencode-chadai`, `dsh-chadai`) в harness;
+- каталог моделей загружает сам плагин из `/v1/models` при запуске harness;
+- пополняет недостающую информацию о моделях из [models.dev](https://models.dev);
+- лимиты, цены, vision и reasoning обновляются без повторного запуска установщика;
+- делит каталог на `chad AI` (активные) и `chad AI (Legacy)`.
 
-Итого: `chadai-connect` — если нужен статический снимок каталога на выбранные
-модели. `chadai-setup` — если нужен плагин с живым каталогом, отдельной
-legacy-группой и effort-режимами.
+Итого: `chadai-connect` — если нужен статический снимок каталога на выбранные модели.
+`chadai-setup` — если нужен плагин с живым каталогом и отдельной legacy-группой.
+
+## Опции запуска
+
+| Опция | Описание |
+| --- | --- |
+| `-t`, `--token <token>` | API ключ chad AI |
+| `[token]` | то же, позиционным аргументом (совместимость) |
+| `--programs <list>` | `opencode,dsh` — без интерактивного выбора |
+| `--no-tui` | без вопросов; нужны `--programs` и `-t` |
+| `--legacy` / `--no-legacy` | подключить или исключить legacy-модели |
+| `--base-url <url>` | Base URL API, по умолчанию `https://chadgpt.ru/api/v1` |
+| `-h`, `--help` | Справка |
+| `-v`, `--version` | Версия |
+
+Если переданы и `--programs`, и `-t|--token`, утилита работает без вопросов даже без
+`--no-tui`. С `--no-tui` недостающие параметры выводятся в подсказке:
+
+```text
+Для --no-tui не хватает: -t=<your-api-key>
+Пример: npx chadai-setup --no-tui --programs=dsh,opencode -t=<your-api-key>
+```
+
+Переменные окружения:
+
+| Переменная | Описание |
+| --- | --- |
+| `CHADAI_API_KEY` | API ключ, если не передан аргументом |
+| `CHADAI_BASE_URL` | base URL, если не передан флагом |
+| `DSH_HOME` | альтернативный home DSH |
+| `XDG_CONFIG_HOME` | альтернативный конфиг-рут OpenCode |
 
 ## Что происходит
 
-1. Токен берётся из `-t/--token`, позиционного аргумента или
+1. API ключ берётся из `-t/--token`, позиционного аргумента или
    `CHADAI_API_KEY`.
-2. Если токена нет — открывается TUI:
-   - ввод токена скрыт, виден только префикс `chad-`;
+2. Если API ключа нет — открывается TUI:
+   - ввод API ключа скрыт, виден только префикс `chad-`;
    - пустой `Enter` открывает <https://chadgpt.ru/profile/public-api> в
      браузере, после чего поле ввода возвращается;
    - `Ctrl+C` отменяет настройку;
-   - токен проверяется запросом `GET https://chadgpt.ru/profile/public-api` с
+   - API ключ проверяется запросом `GET https://chadgpt.ru` с
      `Authorization: Bearer <token>`, затем контрольным
      `GET {baseURL}/models` (публичная страница отвечает `200` даже на
      неверный ключ, поэтому нужна проверка API);
-   - `401/403` — токен отклонён, поле запрашивается заново;
+   - `401/403` — API ключ отклонён, поле запрашивается заново;
    - сетевой сбой — предупреждение с возможностью продолжить.
 3. Утилита ищет установленные программы:
    - **OpenCode** — `~/.config/opencode` или бинарник `opencode`;
@@ -79,36 +93,9 @@ legacy-группой и effort-режимами.
 6. Для выбранных программ обновляются их собственные конфиги.
 7. В конце выводится сводка и подключённые группы моделей.
 
-## Опции
+## Что записывается
 
-| Опция | Описание |
-| --- | --- |
-| `-t`, `--token <token>` | API-токен chad AI |
-| `[token]` | то же, позиционным аргументом (совместимость) |
-| `--programs <list>` | `opencode,dsh` — без интерактивного выбора |
-| `--no-tui` | без вопросов; нужны `--programs` и `-t` |
-| `--legacy` / `--no-legacy` | подключить или исключить legacy-модели |
-| `--base-url <url>` | Base URL API, по умолчанию `https://chadgpt.ru/api/v1` |
-| `-h`, `--help` | Справка |
-
-Если переданы и `--programs`, и токен, утилита работает без вопросов даже без
-`--no-tui`. С `--no-tui` недостающие параметры выводятся в подсказке:
-
-```text
-Для --no-tui не хватает: -t=<your-api-key>
-Пример: npx chadai-setup --no-tui --programs=dsh,opencode -t=<your-api-key>
-```
-
-Переменные окружения:
-
-| Переменная | Значение |
-| --- | --- |
-| `CHADAI_API_KEY` | токен, если не передан аргументом |
-| `CHADAI_BASE_URL` | base URL, если не передан флагом |
-| `DSH_HOME` | альтернативный home DSH |
-| `XDG_CONFIG_HOME` | альтернативный конфиг-рут OpenCode |
-
-## OpenCode
+### OpenCode
 
 Файл выбирается так:
 
@@ -119,7 +106,7 @@ legacy-группой и effort-режимами.
 Утилита определяет major-версию `opencode`:
 
 - **OpenCode 1.x** — `["opencode-chadai", { showLegacy }]` добавляется в массив
-  `"plugin"`, токен пишется в `provider.chadai.options.apiKey`;
+  `"plugin"`, API ключ пишется в `provider.chadai.options.apiKey`;
 - **OpenCode 2.x** — плагин добавляется в `"plugins"` объектом
   `{ package: "opencode-chadai", options: { apiKey, showLegacy } }`;
   существующие провайдеры (например, `chadai3`) не изменяются.
@@ -152,7 +139,7 @@ legacy-группой и effort-режимами.
 Подробности плагина:
 <https://github.com/Kopchan/chadAI-plugins/tree/main/packages/opencode#readme>
 
-## DeepSeek Harness
+### DeepSeek Harness
 
 Профиль ищется в `$DSH_HOME/profiles` (по умолчанию `~/.dsh/profiles`).
 Предпочтение: `web`, затем `tui`, затем `desktop`, затем первый найденный.
@@ -161,7 +148,7 @@ legacy-группой и effort-режимами.
   `dsh plugin --profile <profile> add dsh-chadai`.
 - Если профилей ещё нет, утилита пробует документированную команду без
   `--profile`, затем инициализирует `web`/`tui`.
-- Токен сохраняется в общий `$DSH_HOME/.credentials.yaml`, а в
+- API ключ сохраняется в общий `$DSH_HOME/.credentials.yaml`, а в
   `profiles/<name>/cordis.patch.yml` пишется только ссылка:
 
 ```yaml
@@ -212,9 +199,25 @@ export interface HarnessInstaller {
 
 ## Безопасность
 
-- В TUI токен вводится скрыто: на экране остаётся только префикс `chad-`.
-- В OpenCode токен записывается в конфигурацию клиента открытым текстом (как
+- В TUI API ключ вводится скрыто: на экране остаётся только префикс `chad-`.
+- В OpenCode API ключ записывается в конфигурацию клиента открытым текстом (как
   обычный API-ключ).
-- В DSH токен лежит в `$DSH_HOME/.credentials.yaml`, а не в профильном патче.
-- Токен не отправляется никуда, кроме `https://chadgpt.ru` для проверки.
+- В DSH API ключ лежит в `$DSH_HOME/.credentials.yaml`, а не в профильном патче.
+- API ключ не отправляется никуда, кроме `https://chadgpt.ru` для проверки.
   Не коммитьте итоговые конфиги в публичные репозитории.
+
+## Известные ограничения
+
+- Метаданные моделей (лимиты, vision, reasoning и цены) берутся из
+  [models.dev](https://models.dev); при недоступности используется кэш или
+  встроенный снимок. API chad AI сейчас отдаёт только `id`, `owned_by`,
+  `is_old_model` и цены, поэтому OpenRouter-поля поддерживаются, но
+  заполняются только если появятся в ответе API.
+- Утилита не читает API ключ из существующих конфигов: берёт `-t/--token` или
+  `CHADAI_API_KEY`, иначе запрашивает в TUI.
+- Может обновить существующий провайдер `chadai` (например, созданный
+  `chadai-connect`): плагин объединяет поля, но `apiKey`/`baseURL` будут
+  перезаписаны.
+- Не удаляет статический каталог, созданный `chadai-connect`. После установки
+  плагина старые записи `provider.chadai` / `llm-pi-ai` могут конфликтовать;
+  их лучше удалить вручную.

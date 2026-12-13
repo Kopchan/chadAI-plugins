@@ -290,7 +290,7 @@ async function installDsh(context: InstallContext): Promise<InstallResult> {
 
   messages.push(
     `DSH профиль: ${target.name}`,
-    `Токен сохранён в credentials: ${credentialsPath} (${DSH_API_KEY_REF})`,
+    `API ключ сохранён в credentials: ${credentialsPath} (${DSH_API_KEY_REF})`,
     `Патч конфигурации: ${patchPath}`,
     `Плагин: ${installed ? `${DSH_PLUGIN_NAME} установлен` : `${DSH_PLUGIN_NAME} (требуется установка)`}`,
   )

@@ -7,7 +7,7 @@ chadAI Setup — подключение плагинов chad AI к OpenCode и 
 
 chadai-setup [token] [options]
 
-  -t, --token <token>     API-токен chad AI (chad-…). Если не указан,
+  -t, --token <token>     API ключ chad AI (chad-…). Если не указан,
                           берётся из CHADAI_API_KEY или запрашивается в TUI.
       --programs <list>   opencode,dsh — выбрать программы без вопросов.
       --no-tui            Без интерактивного режима. Нужны --programs и -t.
@@ -15,8 +15,9 @@ chadai-setup [token] [options]
       --no-legacy         Только актуальные модели.
       --base-url <url>    Base URL API. По умолчанию ${DEFAULT_BASE_URL}
   -h, --help              Показать эту справку
+  -v, --version           Показать версию
 
-Токен можно получить здесь: ${KEY_PAGE_URL}
+API ключ можно получить здесь: ${KEY_PAGE_URL}
 
 Примеры:
   npx chadai-setup
@@ -83,6 +84,7 @@ export function parseArgs(
   let token: string | undefined
   let baseUrl = env.CHADAI_BASE_URL?.trim() || DEFAULT_BASE_URL
   let help = false
+  let version = false
   let noTui = false
   let showLegacy: boolean | undefined
   const programs: string[] = []
@@ -93,6 +95,11 @@ export function parseArgs(
 
     if (argument === "-h" || argument === "--help") {
       help = true
+      continue
+    }
+
+    if (argument === "-v" || argument === "--version") {
+      version = true
       continue
     }
 
@@ -150,6 +157,7 @@ export function parseArgs(
     ...(token?.trim() ? { token: token.trim() } : environmentToken ? { token: environmentToken } : {}),
     baseUrl: normalizeBaseURL(baseUrl),
     help,
+    version,
     noTui,
     ...(selectedPrograms ? { programs: selectedPrograms } : {}),
     ...(showLegacy !== undefined ? { showLegacy } : {}),

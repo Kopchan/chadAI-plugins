@@ -84,8 +84,8 @@ export const clineAdapter = createHarnessAdapter("cline", (catalog) => ({
 npx chadai-setup
 ```
 
-`chadAI Setup` проведёт по шагам: проверит токен, найдёт OpenCode/DSH,
-спросит программы и нужны ли legacy-модели, затем обновит конфиги. Токен можно
+`chadAI Setup` проведёт по шагам: проверит API ключ, найдёт OpenCode/DSH,
+спросит программы и нужны ли legacy-модели, затем обновит конфиги. API ключ можно
 передать сразу, а с `--programs` — пропустить вопросы:
 
 ```bash
@@ -94,8 +94,8 @@ npx chadai-setup --programs=opencode,dsh -t=chad-xxxxxxxxxxxxxxxx
 npx chadai-setup --no-tui --programs=dsh,opencode --no-legacy -t=<your-api-key>
 ```
 
-`--no-tui` требует `--programs` и токен: без них утилита подскажет, чего не
-хватает. В интерактивном режиме ввод токена скрыт, а пустой `Enter` открывает
+`--no-tui` требует `--programs` и API ключ: без них утилита подскажет, чего не
+хватает. В интерактивном режиме ввод API ключа скрыт, а пустой `Enter` открывает
 <https://chadgpt.ru/profile/public-api>.
 
 ![chadAI Setup](packages/cli/assets/chadai-setup.png)
@@ -242,7 +242,7 @@ permissions:
 
 Trusted Publishers настраиваются для уже существующего пакета. Для самого
 первого релиза опубликуйте пакеты один раз вручную (или через временный
-токен), затем привяжите workflow:
+npm-токен), затем привяжите workflow:
 
 1. Откройте `https://www.npmjs.com/package/<package>`.
 2. **Settings** → **Trusted Publisher** → **GitHub Actions**.
@@ -285,7 +285,7 @@ pnpm -r publish --access public --provenance --no-git-checks
 
 | Переменная | Значение |
 | --- | --- |
-| `CHADAI_API_KEY` | Bearer-токен |
+| `CHADAI_API_KEY` | Bearer API ключ |
 | `CHADAI_BASE_URL` | База API, по умолчанию `https://chadgpt.ru/api/v1` |
 | `CHADAI_CACHE_DIR` | Каталог кэша |
 | `CHADAI_MODELS_TTL_MS` | TTL `/models` |
@@ -340,8 +340,4 @@ node scripts/generate-fallback.mjs
 ```
 
 Скрипт заново читает `/v1/models` и models.dev, кладёт сжатый снимок в
-`packages/core/src/fallback/` и не сохраняет токен.
-
-## Лицензия
-
-MIT.
+`packages/core/src/fallback/` и не сохраняет API ключ.

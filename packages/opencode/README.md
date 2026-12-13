@@ -71,7 +71,7 @@ V2:
 
 | Опция | По умолчанию | Описание |
 | --- | --- | --- |
-| `apiKey` | `CHADAI_API_KEY` | Bearer-токен |
+| `apiKey` | `CHADAI_API_KEY` | Bearer API ключ |
 | `baseURL` | `https://chadgpt.ru/api/v1` | база API |
 | `showLegacy` | `true` | регистрировать `chadai-legacy` |
 | `includeNonChat` | `false` | добавлять embedding/transcription |

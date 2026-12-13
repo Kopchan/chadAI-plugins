@@ -40,7 +40,7 @@ export function maskSecret(value: string): string {
 export async function askSecret(options: SecretPromptOptions): Promise<SecretResult> {
   const { stdin, stdout } = process
   if (!stdin.isTTY || !stdout.isTTY) {
-    throw new Error("Нет TTY для скрытого ввода токена")
+    throw new Error("Нет TTY для скрытого ввода API ключа")
   }
 
   emitKeypressEvents(stdin)

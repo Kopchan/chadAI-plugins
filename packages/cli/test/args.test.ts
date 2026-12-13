@@ -60,6 +60,12 @@ describe("CLI arguments", () => {
     expect(options.programs).toEqual(["opencode", "dsh"])
   })
 
+  it("supports -v/--version", () => {
+    expect(parseArgs(["-v"], { PATH: "" }).version).toBe(true)
+    expect(parseArgs(["--version"], { PATH: "" }).version).toBe(true)
+    expect(parseArgs([], { PATH: "" }).version).toBe(false)
+  })
+
   it("rejects malformed URLs and unknown flags", () => {
     expect(() => parseArgs(["--base-url", "not a url"], { PATH: "" })).toThrow()
     expect(() => parseArgs(["--wat"], { PATH: "" })).toThrow()

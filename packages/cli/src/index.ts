@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs"
+import { readFileSync, realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import {
   cancel,
@@ -21,6 +21,17 @@ import { errorMessage, setTerminalTitle } from "./utils.js"
 const APP_NAME = "chadAI Setup"
 const NON_INTERACTIVE_EXAMPLE =
   "npx chadai-setup --no-tui --programs=dsh,opencode -t=<your-api-key>"
+
+/** Package version read next to both `src/index.ts` and `dist/index.js`. */
+function packageVersion(): string {
+  try {
+    const raw = readFileSync(new URL("../package.json", import.meta.url), "utf8")
+    const parsed = JSON.parse(raw) as { version?: string }
+    return parsed.version ?? "0.0.0"
+  } catch {
+    return "0.0.0"
+  }
+}
 
 type TokenCheck =
   | { kind: "valid" }
@@ -64,12 +75,12 @@ async function checkToken(
   baseUrl: string,
   progress: Progress = clackProgress(),
 ): Promise<TokenCheck> {
-  progress.start("Проверяю токен…")
+  progress.start("Проверяю API ключ…")
   try {
     // Cheap public gate requested by the setup flow.
     const site = await verifyChadAIToken({ token, timeoutMs: 15_000 })
     if (site.status === 401 || site.status === 403) {
-      progress.stop(`Токен отклонён (HTTP ${site.status})`)
+      progress.stop(`API ключ отклонён (HTTP ${site.status})`)
       return { kind: "invalid", status: site.status }
     }
 
@@ -81,11 +92,11 @@ async function checkToken(
       timeoutMs: 15_000,
     })
     if (api.status === 401 || api.status === 403) {
-      progress.stop(`API отклонил токен (HTTP ${api.status})`)
+      progress.stop(`API отклонил ключ (HTTP ${api.status})`)
       return { kind: "invalid", status: api.status }
     }
     if (api.ok) {
-      progress.stop("Токен принят")
+      progress.stop("API ключ принят")
       return { kind: "valid" }
     }
 
@@ -121,16 +132,16 @@ async function askToken(baseUrl: string): Promise<string> {
 
   note(
     [
-      `Токен можно получить здесь: ${KEY_PAGE_URL}`,
+      `API ключ можно получить здесь: ${KEY_PAGE_URL}`,
       "Нажмите «Создать ключ», введите любое имя (например, Harness) и сразу скопируйте ключ.",
       "Посмотреть ключ снова не получится — при потере придётся создать новый.",
     ].join("\n\n"),
-    "Получение токена",
+    "Получение API ключа",
   )
 
   for (;;) {
     const value = await askSecret({
-      message: "API-токен chad AI",
+      message: "API ключ chad AI",
       hint: "[ Enter ] — открыть в браузере",
       onEmpty: openKeyPage,
     })
@@ -147,14 +158,14 @@ async function askToken(baseUrl: string): Promise<string> {
     if (check.kind === "valid") return token
     if (check.kind === "invalid") {
       note(
-        `Токен отклонён сервером (HTTP ${check.status}). Скопируйте действующий ключ и попробуйте снова.`,
-        "Неверный токен",
+        `API ключ отклонён сервером (HTTP ${check.status}). Скопируйте действующий ключ и попробуйте снова.`,
+        "Неверный API ключ",
       )
       continue
     }
 
     const proceed = await confirm({
-      message: `Не удалось проверить токен (${check.reason}). Продолжить с этим токеном?`,
+      message: `Не удалось проверить API ключ (${check.reason}). Продолжить с этим API ключом?`,
       initialValue: false,
     })
     if (isCancel(proceed)) {
@@ -175,14 +186,14 @@ async function obtainToken(
   if (check.kind === "valid") return initial
   if (check.kind === "invalid") {
     note(
-      `Токен из аргумента/CHADAI_API_KEY отклонён (HTTP ${check.status}). Введите другой.`,
-      "Неверный токен",
+      `API ключ из аргумента/CHADAI_API_KEY отклонён (HTTP ${check.status}). Введите другой.`,
+      "Неверный API ключ",
     )
     return askToken(baseUrl)
   }
 
   const proceed = await confirm({
-    message: `Не удалось проверить токен (${check.reason}). Продолжить?`,
+    message: `Не удалось проверить API ключ (${check.reason}). Продолжить?`,
     initialValue: true,
   })
   if (isCancel(proceed)) {
@@ -351,16 +362,16 @@ function requireToken(
 ): Promise<string> {
   if (!options.token) {
     return Promise.reject(
-      new Error(`Не хватает токена: -t=<your-api-key>\nПример: ${NON_INTERACTIVE_EXAMPLE}`),
+      new Error(`Не хватает API ключа: -t=<your-api-key>\nПример: ${NON_INTERACTIVE_EXAMPLE}`),
     )
   }
   const token = options.token
   return checkToken(token, baseUrl, plainProgress).then((check) => {
     if (check.kind === "valid") return token
     if (check.kind === "invalid") {
-      throw new Error(`Токен отклонён сервером (HTTP ${check.status})`)
+      throw new Error(`API ключ отклонён сервером (HTTP ${check.status})`)
     }
-    throw new Error(`Не удалось проверить токен: ${check.reason}`)
+    throw new Error(`Не удалось проверить API ключ: ${check.reason}`)
   })
 }
 
@@ -377,6 +388,11 @@ export async function main(
   const options = parseArgs(argv, env)
   if (options.help) {
     console.log(USAGE)
+    return
+  }
+
+  if (options.version) {
+    console.log(packageVersion())
     return
   }
 

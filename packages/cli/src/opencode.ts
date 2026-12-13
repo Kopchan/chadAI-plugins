@@ -320,10 +320,10 @@ async function installOpenCode(context: InstallContext): Promise<InstallResult> 
       `OpenCode config: ${result.path} (${mode})`,
       `Плагин: ${OPENCODE_PLUGIN_NAME}`,
       mode === "v2"
-        ? `Плагин добавлен в plugins; токен передан в его options.apiKey, legacy: ${
+        ? `Плагин добавлен в plugins; API ключ передан в его options.apiKey, legacy: ${
             context.showLegacy ? "да" : "нет"
           }`
-        : `Токен записан в provider.chadai.options.apiKey, legacy: ${
+        : `API ключ записан в provider.chadai.options.apiKey, legacy: ${
             context.showLegacy ? "да" : "нет"
           }`,
     ],

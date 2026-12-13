@@ -39,6 +39,8 @@ export interface CliOptions {
   token?: string
   baseUrl: string
   help: boolean
+  /** Print the package version and exit. */
+  version: boolean
   /** Never ask questions; require token and programs up front. */
   noTui: boolean
   /** Harness ids selected with `--programs`. */
