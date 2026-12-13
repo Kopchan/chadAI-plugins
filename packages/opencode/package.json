@@ -1,6 +1,6 @@
 {
   "name": "opencode-chadai",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "OpenCode plugin for the chad AI OpenAI-compatible gateway (chad AI and chad AI Legacy providers)",
   "type": "module",
   "license": "MIT",

@@ -1,6 +1,6 @@
 {
   "name": "chadai-setup",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Interactive CLI/TUI setup for chad AI in OpenCode and DeepSeek Harness",
   "type": "module",
   "license": "MIT",
