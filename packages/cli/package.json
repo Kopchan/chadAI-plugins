@@ -1,6 +1,6 @@
 {
   "name": "chadai-setup",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Installs chad AI plugins for OpenCode (V1/V2) and DeepSeek Harness with live model catalog and legacy grouping",
   "type": "module",
   "license": "MIT",
