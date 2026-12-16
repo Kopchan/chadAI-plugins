@@ -1,13 +1,13 @@
 import { DEFAULT_BASE_URL, KEY_PAGE_URL } from "chadai-plugin-core"
 import type { CliOptions } from "./types.js"
 
-/** Human-readable usage text. */
-export function buildUsage(version: string): string {
+/** Human-readable usage text, with the launcher that started the CLI. */
+export function buildUsage(version: string, launcher = "npx"): string {
   return `chadAI Setup ${version}
 Устанавливает плагины chad AI для OpenCode и DeepSeek Harness.
 
 Использование:
-  npx chadai-setup [опции]
+  ${launcher} chadai-setup [опции]
 
 Опции:
   -t, --token <token>     API ключ chad AI. Если не задан, сначала пробуются API ключи
@@ -25,10 +25,16 @@ export function buildUsage(version: string): string {
   -v, --version           Показать версию
 
 Примеры:
-  npx chadai-setup
-  npx chadai-setup -t=chad-…
-  npx chadai-setup --no-tui --programs=dsh,opencode --no-legacy -t=<your-api-key>
-  npx chadai-setup --uninstall --programs=opencode,dsh
+  ${launcher} chadai-setup
+  ${launcher} chadai-setup -t=chad-…
+  ${launcher} chadai-setup --no-tui --programs=dsh,opencode --no-legacy -t=<your-api-key>
+  ${launcher} chadai-setup --uninstall --programs=opencode,dsh
+
+Обновление Setup:
+  Интерактивный запуск проверяет npm и, если версия новее, предлагает
+  перезапуститься на ней тем же менеджером, которым запущен Setup.
+  Неинтерактивный режим ничего не спрашивает, но печатает WARN, если
+  используется устаревшая версия.
 
 API ключ:
   Получить: ${KEY_PAGE_URL}

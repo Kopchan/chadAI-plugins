@@ -16,6 +16,8 @@ export interface InstallResult {
   messages: string[]
   warnings: string[]
   configPaths: string[]
+  /** Backup files created while applying or removing the configuration. */
+  backupPaths?: string[]
 }
 
 /** Result of checking whether a harness is present. */

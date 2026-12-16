@@ -314,3 +314,35 @@ describe("OpenCode plugin version check", () => {
     expect(await latestOpenCodePluginVersion(broken)).toBeUndefined()
   })
 })
+
+describe("OpenCode backup reporting", () => {
+  it("reports the config backup and stays silent for --no-backup", async () => {
+    const dir = await tempDir()
+    const configPath = join(dir, "opencode.json")
+    await writeFile(configPath, "{}\n")
+    const env = { ...process.env, OPENCODE_CONFIG: configPath }
+    const options = {
+      token: "chad-test",
+      baseUrl: "https://chadgpt.ru/api/v1",
+      isDefaultBaseURL: true,
+    }
+
+    const backups: string[] = []
+    await writeOpenCodeConfig(
+      { ...options, backup: true, onBackup: (path) => backups.push(path) },
+      env,
+      dir,
+      "v2",
+    )
+    expect(backups).toEqual([`${configPath}.before-chadai.bak`])
+
+    const none: string[] = []
+    await writeOpenCodeConfig(
+      { ...options, backup: false, onBackup: (path) => none.push(path) },
+      env,
+      dir,
+      "v2",
+    )
+    expect(none).toEqual([])
+  })
+})

@@ -23,11 +23,24 @@ import type {
   InstallContext,
   InstallResult,
 } from "./types.js"
-import { errorMessage, disableAnsiColors, setTerminalTitle } from "./utils.js"
+import {
+  disableAnsiColors,
+  errorMessage,
+  fetchLatestNpmVersion,
+  outdatedVersionWarning,
+  packageRunnerName,
+  resolvePackageRunner,
+  runInteractiveCommand,
+  selfUpdateAvailable,
+  setTerminalTitle,
+} from "./utils.js"
 
 const APP_NAME = "chadAI Setup"
-const NON_INTERACTIVE_EXAMPLE =
-  "npx chadai-setup --no-tui --programs=dsh,opencode -t=<your-api-key>"
+
+/** Non-interactive example spelled with the launcher that started the CLI. */
+function nonInteractiveExample(env: NodeJS.ProcessEnv = process.env): string {
+  return `${packageRunnerName(env)} chadai-setup --no-tui --programs=dsh,opencode -t=<your-api-key>`
+}
 
 /** Package version read next to both `src/index.ts` and `dist/index.js`. */
 function packageVersion(): string {
@@ -38,6 +51,11 @@ function packageVersion(): string {
   } catch {
     return "0.0.0"
   }
+}
+
+/** Banner with the running version, printed on every start. */
+function appTitle(): string {
+  return `${APP_NAME} ${packageVersion()}`
 }
 
 type TokenCheck =
@@ -133,7 +151,7 @@ async function openKeyPage(): Promise<void> {
 async function askToken(baseUrl: string): Promise<string> {
   if (!process.stdin.isTTY) {
     throw new Error(
-      `Нет TTY для интерактивного ввода. Используйте: ${NON_INTERACTIVE_EXAMPLE}`,
+      `Нет TTY для интерактивного ввода. Используйте: ${nonInteractiveExample()}`,
     )
   }
 
@@ -383,6 +401,7 @@ function summaryText(
     .flatMap(({ installer, result }) => [
       `${installer.name}: ${result.ok ? "подключено" : "частично / с предупреждениями"}`,
       ...result.messages.map((message) => `  • ${message}`),
+      ...(result.backupPaths ?? []).map((path) => `  ↳ бэкап: ${path}`),
       ...result.warnings.map((warning) => `  ⚠ ${warning}`),
     ])
     .join("\n")
@@ -511,6 +530,7 @@ function uninstallSummary(
     .flatMap(({ installer, result }) => [
       `${installer.name}: ${result.ok ? "удалено" : "с предупреждениями"}`,
       ...result.messages.map((message) => `  • ${message}`),
+      ...(result.backupPaths ?? []).map((path) => `  ↳ бэкап: ${path}`),
       ...result.warnings.map((warning) => `  ⚠ ${warning}`),
     ])
     .join("\n")
@@ -522,7 +542,7 @@ function requireToken(
 ): Promise<string> {
   if (!options.token) {
     return Promise.reject(
-      new Error(`Не хватает API ключа: -t=<your-api-key>\nПример: ${NON_INTERACTIVE_EXAMPLE}`),
+      new Error(`Не хватает API ключа: -t=<your-api-key>\nПример: ${nonInteractiveExample()}`),
     )
   }
   const token = options.token
@@ -533,6 +553,71 @@ function requireToken(
     }
     throw new Error(`Не удалось проверить API ключ: ${check.reason}`)
   })
+}
+
+/** Manual update command spelled with the detected launcher. */
+function selfUpdateHint(latest: string): string {
+  return `${packageRunnerName()} chadai-setup@${latest}`
+}
+
+/** Non-interactive runs report an outdated build instead of prompting. */
+async function warnIfOutdated(env: NodeJS.ProcessEnv): Promise<void> {
+  const current = packageVersion()
+  const latest = await fetchLatestNpmVersion("chadai-setup", fetch, 3_000)
+  if (!latest || !selfUpdateAvailable(current, latest)) return
+  console.warn(outdatedVersionWarning(current, latest, packageRunnerName(env)))
+}
+
+/**
+ * Check npm for a newer `chadai-setup` and, in interactive mode, offer to
+ * re-run the newer build with the same arguments.
+ *
+ * Returns `true` when the caller should stop: either the newer build ran or the
+ * user cancelled the prompt.
+ */
+async function offerSelfUpdate(argv: readonly string[]): Promise<boolean> {
+  const current = packageVersion()
+  const latest = await fetchLatestNpmVersion("chadai-setup")
+  if (!selfUpdateAvailable(current, latest) || !latest) return false
+
+  const answer = await confirm({
+    message: `Доступна chadai-setup ${latest} (у вас ${current}). Обновить и перезапустить?`,
+    initialValue: true,
+  })
+  if (isCancel(answer)) {
+    cancel("Отменено.")
+    return true
+  }
+  if (!answer) {
+    note(`Продолжаю в ${current}. Обновить позже: ${selfUpdateHint(latest)}`, "Обновление")
+    return false
+  }
+
+  const code = await runSelfUpdate(latest, argv)
+  if (code === null) {
+    note(
+      `Не удалось запустить ${resolvePackageRunner().command}. Продолжаю в ${current}; обновить вручную: ${selfUpdateHint(latest)}`,
+      "Обновление",
+    )
+    return false
+  }
+  process.exitCode = code
+  return true
+}
+
+/**
+ * Relaunch the newer build with the package manager that started Setup.
+ * Falls back to `npx` when the detected runner is not installed.
+ */
+async function runSelfUpdate(
+  latest: string,
+  argv: readonly string[],
+): Promise<number | null> {
+  const runner = resolvePackageRunner()
+  const spec = `chadai-setup@${latest}`
+  const code = await runInteractiveCommand(runner.command, [...runner.prefix, spec, ...argv])
+  if (code !== null || runner.command === "npx") return code
+  return runInteractiveCommand("npx", ["--yes", spec, ...argv])
 }
 
 /**
@@ -546,8 +631,9 @@ export async function main(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
   const options = parseArgs(argv, env)
+  const launcher = packageRunnerName(env)
   if (options.help) {
-    console.log(buildUsage(packageVersion()))
+    console.log(buildUsage(packageVersion(), launcher))
     return
   }
 
@@ -566,17 +652,20 @@ export async function main(
     if (options.noTui && !requested) {
       throw new Error("Для --no-tui с --uninstall нужен --programs=opencode,dsh")
     }
+    if (nonInteractive) await warnIfOutdated(env)
     if (!nonInteractive && !process.stdin.isTTY) {
       throw new Error(
-        "Нет TTY для интерактивного режима.\nИспользуйте: npx chadai-setup --uninstall --no-tui --programs=opencode,dsh",
+        "Нет TTY для интерактивного режима.\nИспользуйте: " +
+          `${launcher} chadai-setup --uninstall --no-tui --programs=opencode,dsh`,
       )
     }
+    if (!nonInteractive && (await offerSelfUpdate(argv))) return
 
     setTerminalTitle(APP_NAME)
     disableAnsiColors()
     const detections = requested ? undefined : await detectAll(installers)
-    if (nonInteractive) console.log(APP_NAME)
-    else intro(`${APP_NAME} — удаление`)
+    if (nonInteractive) console.log(appTitle())
+    else intro(`${appTitle()} — удаление`)
 
     const selected = requested ?? (await pickPrograms(detections ?? []))
     if (selected.length === 0) {
@@ -614,16 +703,18 @@ export async function main(
     if (!requested || requested.length === 0) missing.push("--programs=dsh,opencode")
     if (missing.length > 0) {
       throw new Error(
-        `Для --no-tui не хватает: ${missing.join(", ")}\nПример: ${NON_INTERACTIVE_EXAMPLE}`,
+        `Для --no-tui не хватает: ${missing.join(", ")}\nПример: ${nonInteractiveExample(env)}`,
       )
     }
   }
+  if (nonInteractive) await warnIfOutdated(env)
 
   if (!nonInteractive && !process.stdin.isTTY) {
     throw new Error(
-      `Нет TTY для интерактивного режима.\nИспользуйте: ${NON_INTERACTIVE_EXAMPLE}`,
+      `Нет TTY для интерактивного режима.\nИспользуйте: ${nonInteractiveExample(env)}`,
     )
   }
+  if (!nonInteractive && (await offerSelfUpdate(argv))) return
 
   setTerminalTitle(APP_NAME)
   disableAnsiColors()
@@ -631,7 +722,7 @@ export async function main(
   const showLegacy = options.showLegacy ?? true
 
   if (nonInteractive) {
-    console.log(APP_NAME)
+    console.log(appTitle())
     console.log(`Base URL: ${options.baseUrl}`)
     const token = await requireToken(options, options.baseUrl)
     const results = await runInstallers(
@@ -643,11 +734,12 @@ export async function main(
     const artifacts = await collectStaticArtifacts(requested ?? [])
     if (artifacts.length > 0) {
       console.log("")
-      console.log("Найден статический каталог chadai-connect:")
+      console.log("Найден провайдер chadai в статическом конфиге:")
       for (const artifact of artifacts) {
         console.log(`  ⚠ ${artifact.installer.name}: ${artifact.description}`)
       }
-      console.log("  Удалите его вручную или запустите без --no-tui.")
+      console.log("  Удаляется только запись провайдера chadai, остальной конфиг сохраняется.")
+      console.log("  В режиме --no-tui ничего не удаляется: удалите вручную или запустите без --no-tui.")
     }
 
     console.log("")
@@ -660,7 +752,7 @@ export async function main(
     return
   }
 
-  intro(APP_NAME)
+  intro(appTitle())
   const detections = await detectAll(installers)
   const saved = await collectSavedTokens(detections)
   const token = await obtainToken(options, options.baseUrl, saved)
@@ -676,16 +768,19 @@ export async function main(
   let cleanupMessages: string[] = []
   if (artifacts.length > 0) {
     note(
-      artifacts
-        .map(({ installer, description }) => `• ${installer.name}: ${description}`)
-        .join("\n"),
-      "Найден статический каталог chadai-connect",
+      [
+        ...artifacts.map(({ installer, description }) => `• ${installer.name}: ${description}`),
+        "",
+        "Будет удалена только запись провайдера chadai (провайдер и его модели).",
+        "Остальные настройки файлов сохраняются, перед изменением делается бэкап.",
+      ].join("\n"),
+      "Найден провайдер chadai в статическом конфиге",
     )
     if (options.dryRun) {
-      note("При обычном запуске будет предложено его удаление.", "Очистка")
+      note("При обычном запуске будет предложено удаление провайдера chadai.", "Очистка")
     } else {
       const remove = await confirm({
-        message: "Удалить статический каталог перед установкой плагина?",
+        message: "Удалить статический провайдер chadai перед установкой плагина?",
         initialValue: true,
       })
       if (isCancel(remove)) {

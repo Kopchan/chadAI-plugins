@@ -145,13 +145,17 @@ export async function writeDshPatch(
     isDefaultBaseURL: boolean
     showLegacy: boolean
     backup?: boolean
+    onBackup?: (path: string) => void
   },
 ): Promise<string> {
   const patchPath = join(profileDir, DSH_PATCH_FILENAME)
   const existing = (await readOptionalFile(patchPath)) ?? "[]\n"
   const next = updateDshPatchText(existing, options)
   await ensureDirectory(profileDir)
-  if (options.backup !== false) await backupFile(patchPath, "install")
+  if (options.backup !== false) {
+    const backup = await backupFile(patchPath, "install")
+    if (backup) options.onBackup?.(backup)
+  }
   await atomicWriteFile(patchPath, next)
   return patchPath
 }
@@ -194,12 +198,15 @@ export function updateDshCredentialsText(text: string, token: string): string {
 export async function writeDshCredentials(
   home: string,
   token: string,
-  options: { backup?: boolean } = {},
+  options: { backup?: boolean; onBackup?: (path: string) => void } = {},
 ): Promise<string> {
   const credentialsPath = join(home, DSH_CREDENTIALS_FILENAME)
   const existing = (await readOptionalFile(credentialsPath)) ?? ""
   await ensureDirectory(home)
-  if (options.backup !== false) await backupFile(credentialsPath, "install")
+  if (options.backup !== false) {
+    const backup = await backupFile(credentialsPath, "install")
+    if (backup) options.onBackup?.(backup)
+  }
   await atomicWriteFile(credentialsPath, updateDshCredentialsText(existing, token))
   return credentialsPath
 }
@@ -311,9 +318,12 @@ export async function removeDshStaticCatalog(
       continue
     }
     if (next === text) continue
-    if (backup) await backupFile(file, "install")
+    let backupPath: string | undefined
+    if (backup) backupPath = await backupFile(file, "install")
     await atomicWriteFile(file, next)
-    messages.push(`Статический маршрут chadai удалён из ${file}`)
+    messages.push(
+      `Статический провайдер chadai удалён из ${file}${backupPath ? ` (бэкап: ${backupPath})` : ""}`,
+    )
   }
   return messages
 }
@@ -385,6 +395,7 @@ async function installIntoProfile(
 async function installDsh(context: InstallContext): Promise<InstallResult> {
   const messages: string[] = []
   const warnings: string[] = []
+  const backupPaths: string[] = []
   const dshFound = await commandExists("dsh")
   let profiles = await listDshProfiles()
   let target = primaryDshProfile(profiles)
@@ -484,12 +495,14 @@ async function installDsh(context: InstallContext): Promise<InstallResult> {
 
   const credentialsPath = await writeDshCredentials(dshHome(), context.token, {
     backup: context.backup,
+    onBackup: (path) => backupPaths.push(path),
   })
   const patchPath = await writeDshPatch(target.dir, {
     baseUrl: context.baseUrl,
     isDefaultBaseURL: context.baseUrl.replace(/\/+$/, "") === DEFAULT_BASE_URL,
     showLegacy: context.showLegacy,
     backup: context.backup,
+    onBackup: (path) => backupPaths.push(path),
   })
 
   const installedVersion = await readInstalledDshVersion(target.dir)
@@ -514,6 +527,7 @@ async function installDsh(context: InstallContext): Promise<InstallResult> {
     messages,
     warnings,
     configPaths: [patchPath, credentialsPath],
+    backupPaths,
   }
 }
 
@@ -522,6 +536,7 @@ async function uninstallDsh(
 ): Promise<InstallResult> {
   const messages: string[] = []
   const warnings: string[] = []
+  const backupPaths: string[] = []
   const profiles = await listDshProfiles()
   const files = [join(dshHome(), DSH_PATCH_FILENAME), ...profiles.map((profile) => profile.patchPath)]
 
@@ -556,7 +571,10 @@ async function uninstallDsh(
     }
     if (next === text) continue
     if (!context.dryRun) {
-      if (context.backup !== false) await backupFile(file, "uninstall")
+      if (context.backup !== false) {
+        const backup = await backupFile(file, "uninstall")
+        if (backup) backupPaths.push(backup)
+      }
       await atomicWriteFile(file, next)
     }
     messages.push(`${context.dryRun ? "Будет удалён" : "Удалён"} блок chadai: ${file}`)
@@ -590,6 +608,7 @@ async function uninstallDsh(
     messages,
     warnings,
     configPaths: files,
+    backupPaths,
   }
 }
 

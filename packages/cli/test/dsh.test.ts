@@ -252,3 +252,24 @@ describe("DSH plugin version resolution", () => {
     expect(await readInstalledDshVersion(join(dir, "missing"))).toBeUndefined()
   })
 })
+
+describe("DSH backup reporting", () => {
+  it("reports the patch backup and stays silent for --no-backup", async () => {
+    const dir = await tempDir()
+    const patchPath = join(dir, DSH_PATCH_FILENAME)
+    await writeFile(patchPath, "[]\n")
+    const options = {
+      baseUrl: "https://chadgpt.ru/api/v1",
+      isDefaultBaseURL: true,
+      showLegacy: false,
+    }
+
+    const backups: string[] = []
+    await writeDshPatch(dir, { ...options, backup: true, onBackup: (path) => backups.push(path) })
+    expect(backups).toEqual([`${patchPath}.before-chadai.bak`])
+
+    const none: string[] = []
+    await writeDshPatch(dir, { ...options, backup: false, onBackup: (path) => none.push(path) })
+    expect(none).toEqual([])
+  })
+})

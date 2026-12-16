@@ -98,6 +98,12 @@ npx chadai-setup --no-tui --programs=dsh,opencode --no-legacy -t=<your-api-key>
 хватает. В интерактивном режиме ввод API ключа скрыт, а пустой `Enter` открывает
 <https://chadgpt.ru/profile/public-api>.
 
+В интерактивном режиме Setup также проверяет npm: если опубликована более новая
+версия `chadai-setup`, он предлагает перезапуститься на ней (по умолчанию — да).
+Перезапуск идёт тем же менеджером, которым запущен Setup: `npx`, `pnpm dlx`,
+`yarn dlx` или `bunx`. Неинтерактивный режим ничего не спрашивает, но печатает
+`WARN`, если используется устаревшая версия.
+
 ![chadAI Setup](packages/cli/assets/chadai-setup.png)
 
 Подробности: [`packages/cli/README.md`](packages/cli/README.md).

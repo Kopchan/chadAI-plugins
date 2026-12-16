@@ -311,6 +311,7 @@ export async function writeOpenCodeConfig(
     isDefaultBaseURL: boolean
     showLegacy?: boolean
     backup?: boolean
+    onBackup?: (path: string) => void
   },
   env: NodeJS.ProcessEnv = process.env,
   home?: string,
@@ -322,7 +323,10 @@ export async function writeOpenCodeConfig(
   const next = updateOpenCodeConfigText(text, options, mode)
   const changed = next !== text
   if (changed) {
-    if (options.backup !== false) await backupFile(configPath, "install")
+    if (options.backup !== false) {
+      const backup = await backupFile(configPath, "install")
+      if (backup) options.onBackup?.(backup)
+    }
     await atomicWriteFile(configPath, next)
   }
   return { path: configPath, changed }
@@ -443,9 +447,11 @@ export async function removeOpenCodeStaticCatalog(
   }
 
   if (next === text) return []
-  if (backup) await backupFile(configPath, "install")
+  const backupPath = backup ? await backupFile(configPath, "install") : undefined
   await atomicWriteFile(configPath, next)
-  return [`Статический провайдер chadai удалён из ${configPath}`]
+  return [
+    `Статический провайдер chadai удалён из ${configPath}${backupPath ? ` (бэкап: ${backupPath})` : ""}`,
+  ]
 }
 
 async function detectOpenCode(): Promise<DetectResult> {
@@ -466,12 +472,14 @@ async function detectOpenCode(): Promise<DetectResult> {
 async function installOpenCode(context: InstallContext): Promise<InstallResult> {
   const mode = await detectOpenCodeMode()
   const configPath = await resolveOpenCodeConfigPath()
+  const backupPaths: string[] = []
   const options = {
     token: context.token,
     baseUrl: context.baseUrl,
     isDefaultBaseURL: context.baseUrl.replace(/\/+$/, "") === DEFAULT_BASE_URL,
     showLegacy: context.showLegacy,
     backup: context.backup,
+    onBackup: (path: string) => backupPaths.push(path),
   }
 
   let changed: boolean
@@ -533,6 +541,7 @@ async function installOpenCode(context: InstallContext): Promise<InstallResult> 
     messages,
     warnings,
     configPaths: [configPath],
+    backupPaths,
   }
 }
 
@@ -573,8 +582,12 @@ async function uninstallOpenCode(context: { dryRun?: boolean; backup?: boolean }
   if (isObject(parsed.providers)) next = edit(next, ["providers", "chadai"], undefined)
 
   const changed = next !== text
+  const backupPaths: string[] = []
   if (changed && !context.dryRun) {
-    if (context.backup !== false) await backupFile(configPath, "uninstall")
+    if (context.backup !== false) {
+      const backup = await backupFile(configPath, "uninstall")
+      if (backup) backupPaths.push(backup)
+    }
     await atomicWriteFile(configPath, next)
   }
 
@@ -587,6 +600,7 @@ async function uninstallOpenCode(context: { dryRun?: boolean; backup?: boolean }
     ],
     warnings: [],
     configPaths: [configPath],
+    backupPaths,
   }
 }
 

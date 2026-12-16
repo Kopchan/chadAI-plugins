@@ -273,6 +273,127 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** Whether a newer published version should be offered to the user. */
+export function selfUpdateAvailable(current: string, latest?: string): boolean {
+  return Boolean(latest && compareVersions(latest, current) > 0)
+}
+
+/** Package manager used to relaunch the newer build. */
+export interface PackageRunner {
+  command: string
+  prefix: string[]
+}
+
+/**
+ * Detect which package manager launched this process.
+ *
+ * `npm_config_user_agent` is set by every runner (`npm`, `pnpm`, `yarn`, `bun`),
+ * and `npm_execpath` names the launcher script. `pnpm` must be checked before
+ * `npm` because its user agent string contains both names.
+ */
+export function resolvePackageRunner(env: NodeJS.ProcessEnv = process.env): PackageRunner {
+  const userAgent = (env.npm_config_user_agent ?? "").toLowerCase()
+  const execPath = (env.npm_execpath ?? "").toLowerCase()
+  const launchedBy = (name: string): boolean =>
+    new RegExp(`(^|\\s)${name}/`).test(userAgent) || execPath.includes(name)
+
+  if (launchedBy("bun")) return { command: "bunx", prefix: [] }
+  if (launchedBy("pnpm")) return { command: "pnpm", prefix: ["dlx"] }
+  if (launchedBy("yarn")) return { command: "yarn", prefix: ["dlx"] }
+  return { command: "npx", prefix: ["--yes"] }
+}
+
+/** Launcher spelling for help and hints, without install-only flags. */
+export function packageRunnerName(env: NodeJS.ProcessEnv = process.env): string {
+  const runner = resolvePackageRunner(env)
+  if (runner.command === "npx") return "npx"
+  return [runner.command, ...runner.prefix].join(" ")
+}
+
+/** Warning line printed by non-interactive runs that use an older build. */
+export function outdatedVersionWarning(
+  current: string,
+  latest: string,
+  launcher = "npx",
+): string {
+  return `WARN: используется chadai-setup ${current}, доступна ${latest} — обновите: ${launcher} chadai-setup@latest`
+}
+
+/** Compare two semver-like versions; returns <0, 0 or >0. */
+export function compareVersions(left: string, right: string): number {
+  const parse = (value: string): { core: number[]; pre: string[] | undefined } => {
+    const cleaned = value.trim().replace(/^v/, "").split("+")[0] ?? ""
+    const dash = cleaned.indexOf("-")
+    return {
+      core: (dash >= 0 ? cleaned.slice(0, dash) : cleaned).split(".").map(Number),
+      pre: dash >= 0 ? cleaned.slice(dash + 1).split(".") : undefined,
+    }
+  }
+  const a = parse(left)
+  const b = parse(right)
+  const length = Math.max(a.core.length, b.core.length, 3)
+  for (let index = 0; index < length; index += 1) {
+    const diff = (a.core[index] ?? 0) - (b.core[index] ?? 0)
+    if (Number.isNaN(diff)) continue
+    if (diff !== 0) return diff
+  }
+  if (a.pre === undefined && b.pre === undefined) return 0
+  if (a.pre === undefined) return 1
+  if (b.pre === undefined) return -1
+  const preLength = Math.max(a.pre.length, b.pre.length)
+  for (let index = 0; index < preLength; index += 1) {
+    const x = a.pre[index]
+    const y = b.pre[index]
+    if (x === undefined) return -1
+    if (y === undefined) return 1
+    const xNumeric = /^\d+$/.test(x)
+    const yNumeric = /^\d+$/.test(y)
+    if (xNumeric && yNumeric) {
+      const diff = Number(x) - Number(y)
+      if (diff !== 0) return diff
+    } else if (xNumeric) {
+      return -1
+    } else if (yNumeric) {
+      return 1
+    } else if (x !== y) {
+      return x < y ? -1 : 1
+    }
+  }
+  return 0
+}
+
+/** Run a command attached to the current terminal (inherits stdio). */
+export async function runInteractiveCommand(
+  command: string,
+  args: string[],
+  options: { env?: NodeJS.ProcessEnv } = {},
+): Promise<number | null> {
+  const env = options.env ?? process.env
+  const resolved = await resolveCommand(command, env)
+  if (!resolved) return null
+  const isBatch = process.platform === "win32" && /\.(cmd|bat)$/i.test(resolved)
+  const file = isBatch ? env.ComSpec ?? process.env.ComSpec ?? "cmd.exe" : resolved
+  const commandLine = `"${resolved}" ${args.map(quoteForCmd).join(" ")}`
+  const spawnArgs = isBatch ? ["/d", "/s", "/c", `"${commandLine}"`] : args
+
+  return new Promise((resolvePromise) => {
+    let settled = false
+    const finish = (code: number | null): void => {
+      if (settled) return
+      settled = true
+      resolvePromise(code)
+    }
+    const child = spawn(file, spawnArgs, {
+      env,
+      shell: false,
+      windowsVerbatimArguments: isBatch,
+      stdio: "inherit",
+    })
+    child.on("error", () => finish(null))
+    child.on("close", (code) => finish(code))
+  })
+}
+
 /**
  * Read the newest published version of an npm package.
  *
@@ -283,6 +404,7 @@ export function errorMessage(error: unknown): string {
 export async function fetchLatestNpmVersion(
   packageName: string,
   fetchImpl: typeof fetch = fetch,
+  timeoutMs = 10_000,
 ): Promise<string | undefined> {
   const encoded = packageName.startsWith("@")
     ? `@${encodeURIComponent(packageName.slice(1))}`
@@ -290,7 +412,7 @@ export async function fetchLatestNpmVersion(
   try {
     const response = await fetchImpl(`https://registry.npmjs.org/${encoded}/latest`, {
       headers: { "cache-control": "no-cache", pragma: "no-cache" },
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     if (!response.ok) return undefined
     const body = (await response.json()) as { version?: unknown }
