@@ -259,20 +259,24 @@ npm-токен), затем привяжите workflow:
 5. Убедитесь, что в GitHub Actions нет секретов `NPM_TOKEN` /
    `NODE_AUTH_TOKEN`: при Trusted Publishing они не нужны и мешают
    provenance.
-6. Поднимите версии во всех `package.json`, закоммитьте, создайте тег:
+6. Поднимите версии изменённых пакетов, закоммитьте, создайте тег:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.1.6
+git push origin v0.1.6
 ```
 
-Workflow проверит, что версии всех пакетов совпадают с тегом, прогонит
-`pnpm typecheck`, `pnpm test`, `pnpm build`, проверит shebang/executable-бит
-CLI и выполнит:
+Workflow проверит, что версии пакетов находятся в одной версионной линии с
+тегом: для `1.x` — совпадает major, для `0.x` — `0.minor` (потому что
+`^0.1.5` не допускает `0.2.0`). Версия пакета не может быть выше версии тега.
+Затем workflow прогонит `pnpm typecheck`, `pnpm test`, `pnpm build`, проверит
+shebang/executable-бит CLI и выполнит:
 
 ```bash
 pnpm -r publish --access public --provenance --no-git-checks
 ```
+
+Пакеты, версия которых уже есть в npm, пропускаются.
 
 `pnpm -r` публикует в топологическом порядке: сначала `chadai-plugin-core`,
 затем зависящие от него `opencode-chadai`, `dsh-chadai` и `chadai-setup`.

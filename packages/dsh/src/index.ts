@@ -288,8 +288,8 @@ export function apply(ctx: Context | ChadAIDshContext, input: ChadAIDshConfig = 
       maxRequestImageBytes: 20 * 1024 * 1024,
       maxRequestImages: 50,
       imageOffloadCountQuantum: 10,
+      requestImageBudgetCount: 10,
       requestImagePixelBudget: 2048 * 2048,
-      requestImageMaxBytes: 1024 * 1024,
     }
     profiles.set(route.id, profile)
   }

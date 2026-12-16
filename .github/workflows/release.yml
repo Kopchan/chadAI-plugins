@@ -64,7 +64,7 @@ jobs:
           console.log(`Repository metadata: ${url}`)
           NODE
 
-      - name: Validate tag matches package versions
+      - name: Validate package versions share the tag's version line
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
@@ -77,13 +77,41 @@ jobs:
             "packages/dsh/package.json",
             "packages/cli/package.json",
           ]
+
+          const parts = (value) => value.split(".").map((part) => Number(part))
+          // Semver's `major` is always the first number. For 0.x releases the
+          // minor number plays the compatibility role (^0.1.5 does not allow
+          // 0.2.0), so the shared version line is `0.<minor>` there.
+          const versionLine = (value) => {
+            const [major, minor] = parts(value)
+            if (!Number.isInteger(major) || !Number.isInteger(minor)) {
+              throw new Error(`Unsupported version: ${value}`)
+            }
+            return major === 0 ? `0.${minor}` : String(major)
+          }
+          const compare = (a, b) => {
+            const left = parts(a)
+            const right = parts(b)
+            for (let i = 0; i < 3; i += 1) {
+              const diff = (left[i] ?? 0) - (right[i] ?? 0)
+              if (diff !== 0) return diff
+            }
+            return 0
+          }
+
+          const tagLine = versionLine(tag)
           for (const file of files) {
             const pkg = JSON.parse(fs.readFileSync(file, "utf8"))
-            if (pkg.version !== tag) {
-              throw new Error(`${file}: version ${pkg.version} does not match tag v${tag}`)
+            if (versionLine(pkg.version) !== tagLine) {
+              throw new Error(
+                `${file}: version ${pkg.version} is outside the tag's version line ${tagLine}`,
+              )
+            }
+            if (compare(pkg.version, tag) > 0) {
+              throw new Error(`${file}: version ${pkg.version} is ahead of tag v${tag}`)
             }
           }
-          console.log(`All packages match v${tag}`)
+          console.log(`All packages are within version line ${tagLine} and not ahead of v${tag}`)
           NODE
 
       # Build first: workspace packages import each other through their
