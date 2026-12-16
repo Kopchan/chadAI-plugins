@@ -272,3 +272,32 @@ export function lastLine(value: string, max = 240): string {
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
+
+/**
+ * Read the newest published version of an npm package.
+ *
+ * Plugin managers often install through pnpm's `minimumReleaseAge` policy,
+ * which skips fresh releases unless the exact version is requested, so callers
+ * pin the returned version instead of passing the bare package name.
+ */
+export async function fetchLatestNpmVersion(
+  packageName: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string | undefined> {
+  const encoded = packageName.startsWith("@")
+    ? `@${encodeURIComponent(packageName.slice(1))}`
+    : encodeURIComponent(packageName)
+  try {
+    const response = await fetchImpl(`https://registry.npmjs.org/${encoded}/latest`, {
+      headers: { "cache-control": "no-cache", pragma: "no-cache" },
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!response.ok) return undefined
+    const body = (await response.json()) as { version?: unknown }
+    return typeof body.version === "string" && body.version.trim()
+      ? body.version.trim()
+      : undefined
+  } catch {
+    return undefined
+  }
+}

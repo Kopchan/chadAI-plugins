@@ -10,6 +10,7 @@ import {
   commandExists,
   ensureDirectory,
   expandHome,
+  fetchLatestNpmVersion,
   lastLine,
   pathExists,
   readOptionalFile,
@@ -330,13 +331,48 @@ async function detectDsh(): Promise<DetectResult> {
   return { detected: false, detail: "не найдены ~/.dsh/profiles или dsh" }
 }
 
-async function installIntoProfile(profile: DshProfile): Promise<{ ok: boolean; output: string }> {
+/**
+ * Resolve the newest published `dsh-chadai` version from the npm registry.
+ *
+ * DSH installs profiles with pnpm's `minimumReleaseAge` policy: a bare
+ * `dsh plugin add dsh-chadai` picks the newest release older than the policy
+ * window, so a fresh release would be skipped and an older one installed.
+ * Pinning the exact version makes pnpm accept it and record the
+ * `minimumReleaseAgeExclude` entry itself.
+ */
+export async function latestDshPluginVersion(
+  fetchImpl: typeof fetch = fetch,
+): Promise<string | undefined> {
+  return fetchLatestNpmVersion(DSH_PLUGIN_NAME, fetchImpl)
+}
+
+/** Build the plugin specification pinned to `version`, or the bare name. */
+export function dshPluginSpec(version?: string): string {
+  return version ? `${DSH_PLUGIN_NAME}@${version}` : DSH_PLUGIN_NAME
+}
+
+/** Read the version installed into a profile, if the package is present. */
+export async function readInstalledDshVersion(profileDir: string): Promise<string | undefined> {
+  const manifest = await readOptionalFile(join(profileDir, "node_modules", DSH_PLUGIN_NAME, "package.json"))
+  if (!manifest) return undefined
+  try {
+    const parsed = JSON.parse(manifest) as { version?: unknown }
+    return typeof parsed.version === "string" ? parsed.version : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function installIntoProfile(
+  profile: DshProfile,
+  version?: string,
+): Promise<{ ok: boolean; output: string }> {
   const result = await runCommand("dsh", [
     "plugin",
     "--profile",
     profile.name,
     "add",
-    DSH_PLUGIN_NAME,
+    dshPluginSpec(version),
   ])
   return {
     ok: result.ok,
@@ -353,6 +389,7 @@ async function installDsh(context: InstallContext): Promise<InstallResult> {
   let profiles = await listDshProfiles()
   let target = primaryDshProfile(profiles)
   let installed = false
+  let latestVersion: string | undefined
 
   if (context.dryRun) {
     if (!target) {
@@ -373,11 +410,12 @@ async function installDsh(context: InstallContext): Promise<InstallResult> {
     const existingCredentials = (await readOptionalFile(credentialsPath)) ?? ""
     const nextCredentials = updateDshCredentialsText(existingCredentials, context.token)
 
+    const latest = await latestDshPluginVersion()
     messages.push(
       `DSH профиль: ${target.name}`,
       `API ключ: ${nextCredentials !== existingCredentials ? "будет сохранён" : "уже сохранён"} в ${credentialsPath} (${DSH_API_KEY_REF})`,
       `Патч конфигурации: ${target.patchPath} (${nextPatch !== existingPatch ? "будет обновлён" : "без изменений"})`,
-      `Плагин: ${DSH_PLUGIN_NAME} будет установлен через dsh plugin --profile ${target.name} add ${DSH_PLUGIN_NAME}`,
+      `Плагин: ${dshPluginSpec(latest)} будет установлен через dsh plugin --profile ${target.name} add ${dshPluginSpec(latest)}`,
       "Режим --dry-run: файлы не изменены",
     )
     return {
@@ -389,8 +427,11 @@ async function installDsh(context: InstallContext): Promise<InstallResult> {
   }
 
   if (dshFound) {
+    latestVersion = await latestDshPluginVersion()
+    const latest = latestVersion
+    const spec = dshPluginSpec(latest)
     if (target) {
-      const result = await installIntoProfile(target)
+      const result = await installIntoProfile(target, latest)
       installed = result.ok
       if (!result.ok) {
         warnings.push(`dsh plugin завершился с ошибкой: ${result.output}`)
@@ -398,7 +439,7 @@ async function installDsh(context: InstallContext): Promise<InstallResult> {
     } else {
       // The documented command omits --profile; try it first, then initialize
       // a shipped web/tui profile when the CLI requires one.
-      const bare = await runCommand("dsh", ["plugin", "add", DSH_PLUGIN_NAME])
+      const bare = await runCommand("dsh", ["plugin", "add", spec])
       installed = bare.ok
       if (!installed) {
         for (const name of ["web", "tui"]) {
@@ -407,7 +448,7 @@ async function installDsh(context: InstallContext): Promise<InstallResult> {
             "--profile",
             name,
             "add",
-            DSH_PLUGIN_NAME,
+            spec,
           ])
           if (initialized.ok) {
             installed = true
@@ -451,11 +492,21 @@ async function installDsh(context: InstallContext): Promise<InstallResult> {
     backup: context.backup,
   })
 
+  const installedVersion = await readInstalledDshVersion(target.dir)
+  if (installed && latestVersion && installedVersion && installedVersion !== latestVersion) {
+    warnings.push(
+      `Установлена ${DSH_PLUGIN_NAME}@${installedVersion}, хотя последняя версия ${latestVersion}: DSH не применил обновление`,
+    )
+  }
+  const pluginState = installed
+    ? `${DSH_PLUGIN_NAME}${installedVersion ? `@${installedVersion}` : ""} установлен`
+    : `${DSH_PLUGIN_NAME} (требуется установка)`
+
   messages.push(
     `DSH профиль: ${target.name}`,
     `API ключ сохранён в credentials: ${credentialsPath} (${DSH_API_KEY_REF})`,
     `Патч конфигурации: ${patchPath}`,
-    `Плагин: ${installed ? `${DSH_PLUGIN_NAME} установлен` : `${DSH_PLUGIN_NAME} (требуется установка)`}`,
+    `Плагин: ${pluginState}`,
   )
 
   return {

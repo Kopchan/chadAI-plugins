@@ -8,10 +8,13 @@ import {
   DSH_CREDENTIALS_FILENAME,
   DSH_PATCH_FILENAME,
   dshHome,
+  dshPluginSpec,
   findDshStaticCatalog,
+  latestDshPluginVersion,
   listDshProfiles,
   primaryDshProfile,
   readDshApiKey,
+  readInstalledDshVersion,
   removeDshStaticCatalog,
   updateDshCredentialsText,
   updateDshPatchText,
@@ -213,5 +216,39 @@ refs:
     }>
     const route = patch.find((item) => item.id === "llm-pi-ai")
     expect(route?.config.providers?.chadai).toBeUndefined()
+  })
+})
+describe("DSH plugin version resolution", () => {
+  it("pins the exact version so pnpm minimumReleaseAge does not skip it", () => {
+    expect(dshPluginSpec("0.1.6")).toBe("dsh-chadai@0.1.6")
+    expect(dshPluginSpec()).toBe("dsh-chadai")
+  })
+
+  it("reads the published latest version and tolerates registry failures", async () => {
+    const ok = (async () =>
+      new Response(JSON.stringify({ version: "0.1.6" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as unknown as typeof fetch
+    expect(await latestDshPluginVersion(ok)).toBe("0.1.6")
+
+    const missing = (async () => new Response("nope", { status: 404 })) as unknown as typeof fetch
+    expect(await latestDshPluginVersion(missing)).toBeUndefined()
+
+    const broken = (async () => {
+      throw new Error("offline")
+    }) as unknown as typeof fetch
+    expect(await latestDshPluginVersion(broken)).toBeUndefined()
+  })
+
+  it("reads the version installed into a profile", async () => {
+    const dir = await tempDir()
+    await mkdir(join(dir, "node_modules", "dsh-chadai"), { recursive: true })
+    await writeFile(
+      join(dir, "node_modules", "dsh-chadai", "package.json"),
+      JSON.stringify({ name: "dsh-chadai", version: "0.1.6" }),
+    )
+    expect(await readInstalledDshVersion(dir)).toBe("0.1.6")
+    expect(await readInstalledDshVersion(join(dir, "missing"))).toBeUndefined()
   })
 })

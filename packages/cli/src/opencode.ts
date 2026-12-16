@@ -15,6 +15,7 @@ import {
   commandExists,
   errorMessage,
   expandHome,
+  fetchLatestNpmVersion,
   lastLine,
   pathExists,
   readOptionalFile,
@@ -24,6 +25,31 @@ import {
 
 export const OPENCODE_PLUGIN_NAME = "opencode-chadai"
 export type OpenCodeConfigMode = "v1" | "v2"
+
+/** Resolve the newest published `opencode-chadai` version. */
+export async function latestOpenCodePluginVersion(
+  fetchImpl: typeof fetch = fetch,
+): Promise<string | undefined> {
+  return fetchLatestNpmVersion(OPENCODE_PLUGIN_NAME, fetchImpl)
+}
+
+/**
+ * Read the version OpenCode reports for the plugin in `opencode plugin list`.
+ *
+ * The output is a whitespace table (`ID VERSION SOURCE`); the version is the
+ * first semver-looking token on the line naming the published package.
+ */
+export function parseOpenCodePluginVersion(
+  output: string,
+  source = OPENCODE_PLUGIN_NAME,
+): string | undefined {
+  for (const line of output.split(/\r?\n/)) {
+    if (!line.includes(source)) continue
+    const match = line.match(/\b(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\b/)
+    if (match?.[1]) return match[1]
+  }
+  return undefined
+}
 
 /** Read the installed OpenCode major version, if the binary is available. */
 export async function detectOpenCodeMode(): Promise<OpenCodeConfigMode> {
@@ -481,8 +507,25 @@ async function installOpenCode(context: InstallContext): Promise<InstallResult> 
     const update = await runCommand("opencode", ["plugin", "update", OPENCODE_PLUGIN_NAME], {
       timeoutMs: 120_000,
     })
-    if (update.ok) messages.push(`OpenCode plugin обновлён: ${OPENCODE_PLUGIN_NAME}@latest`)
-    else warnings.push(`opencode plugin update: ${lastLine(update.stderr || update.stdout)}`)
+    const latest = await latestOpenCodePluginVersion()
+    const list = update.ok
+      ? await runCommand("opencode", ["plugin", "list"], { timeoutMs: 60_000 })
+      : undefined
+    const current = list?.ok
+      ? parseOpenCodePluginVersion(`${list.stdout}\n${list.stderr}`)
+      : undefined
+
+    if (!update.ok) {
+      warnings.push(`opencode plugin update: ${lastLine(update.stderr || update.stdout)}`)
+    } else if (latest && current && current !== latest) {
+      warnings.push(
+        `OpenCode использует ${OPENCODE_PLUGIN_NAME}@${current}, а последняя версия ${latest}: перезапустите OpenCode и повторите обновление`,
+      )
+    } else {
+      messages.push(
+        `OpenCode plugin обновлён: ${OPENCODE_PLUGIN_NAME}${current ? `@${current}` : "@latest"}`,
+      )
+    }
   }
 
   return {

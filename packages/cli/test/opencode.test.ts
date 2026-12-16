@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   OPENCODE_PLUGIN_NAME,
   findOpenCodeStaticCatalog,
+  latestOpenCodePluginVersion,
+  parseOpenCodePluginVersion,
   readOpenCodeApiKey,
   removeOpenCodeStaticCatalog,
   resolveOpenCodeConfigPath,
@@ -286,5 +288,29 @@ describe("OpenCode JSONC update", () => {
         dir,
       ),
     ).toBe(json)
+  })
+})
+describe("OpenCode plugin version check", () => {
+  it("parses the version from the plugin table", () => {
+    const output = [
+      "ID      VERSION  SOURCE",
+      "chadai  0.1.5    opencode-chadai",
+    ].join("\n")
+    expect(parseOpenCodePluginVersion(output)).toBe("0.1.5")
+    expect(parseOpenCodePluginVersion("nothing here")).toBeUndefined()
+  })
+
+  it("reads the published latest version and tolerates failures", async () => {
+    const ok = (async () =>
+      new Response(JSON.stringify({ version: "0.1.7" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as unknown as typeof fetch
+    expect(await latestOpenCodePluginVersion(ok)).toBe("0.1.7")
+
+    const broken = (async () => {
+      throw new Error("offline")
+    }) as unknown as typeof fetch
+    expect(await latestOpenCodePluginVersion(broken)).toBeUndefined()
   })
 })
